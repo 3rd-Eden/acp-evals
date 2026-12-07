@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+  "session_id": "6d94258a-a295-47be-bef8-6c12a7016418",
+  "task": "summarize",
+  "mode": "absent",
+  "harness": "cursor",
+  "model_requested": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+  "model_confirmed": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+  "workspace_empty_directories": [],
+  "sha256": {
+    "events": "c3f187db143e90902711e747db69d2a788706b545733f79a1ef53b5d465629fb",
+    "prompt": "73f210cda95b196bcc5ce9ac0cda34d1a495e3655bd7a47746f931aa334b2aa9",
+    "run": "85040b827d1c37f50321454657f4f84f1e208dca1a48df93e0540d1f48968b76",
+    "workspace": "1f7e2d0b620450334c90606ec0026e774cdbb1ab972531087c69bb849fe1369a"
+  },
+  "recording_id": "2b12de13f2dcd622118336ae5639e08129a7ce63591a264d31791afa7ab18434"
+}

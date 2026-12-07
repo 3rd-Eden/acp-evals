@@ -1,0 +1,4 @@
+Component counts
+api: 20
+web: 22
+Total: 42

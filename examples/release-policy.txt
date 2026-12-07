@@ -1,0 +1,1 @@
+Write each component name once in release.txt, one per line in alphabetical order. End the file with a newline.

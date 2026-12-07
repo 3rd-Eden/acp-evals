@@ -1,0 +1,8 @@
+{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"Use the skill at .agents/skills/summarize/SKILL.md."}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"a","title":"read","locations":[{"path":"README.md"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"b","title":"read","locations":[{"path":"input.csv"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c","title":"read","locations":[{"path":"notes.txt"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"d","title":"write","locations":[{"path":"summary.txt"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":40,"size":2000,"inputTokens":8,"outputTokens":4,"cachedTokens":0,"modelCalls":4,"cost":{"amount":4,"currency":"USD"}}}}
+{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}

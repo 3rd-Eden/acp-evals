@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "workspace_path": "/recorded-workspaces/run-20261207003412-aeb5a8/receipt__target__absent__r1/attempt-2/workspace",
+  "task": "receipt",
+  "mode": "absent",
+  "model_requested": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+  "model_confirmed": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+  "harness": "cursor",
+  "protocol_version": 1,
+  "stop_reason": "end_turn",
+  "started_at": "2026-12-07T00:39:01.488Z",
+  "ended_at": "2026-12-07T00:39:50.810Z",
+  "elapsed_seconds": 49.32,
+  "transport_exit": 0,
+  "transport_signal": null,
+  "process_exit": 0,
+  "terminal_status": "completed",
+  "error": null,
+  "allowed_tools": null,
+  "recording_context": {
+    "suite_id": "release-receipt",
+    "run_id": "run-20261207003412-aeb5a8",
+    "cell_id": "receipt__target__absent__r1",
+    "attempt": 2,
+    "execution_fingerprint": "9bcf54bcbea9512ca421276ca3326780b568e6d8b467e2426fbe5a91157208f6",
+    "replay_fingerprint": "410c612a56474bdb485f84ff0f739314d4a533892401466c4587ccdda3891a7d"
+  }
+}

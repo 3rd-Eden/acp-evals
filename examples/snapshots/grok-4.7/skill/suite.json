@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "suite_id": "instructions",
+  "run_id": "run-20261207003856-7f40f2",
+  "suite_status": "complete",
+  "result_root": ".",
+  "client_version": "0.23.0",
+  "counts": {
+    "planned": 2,
+    "completed": 2,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "interrupted": 0
+  },
+  "cells": [
+    {
+      "id": "summarize__target__absent__r1",
+      "case_id": "summarize",
+      "configuration_id": "target",
+      "harness": "cursor",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "mode": "absent",
+      "repeat": 1,
+      "attempt": 1,
+      "status": "completed",
+      "selected": true,
+      "result": "run-20261207003856-7f40f2/summarize__target__absent__r1/attempt-1",
+      "base_prompt": "Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.",
+      "prompt": "Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.",
+      "execution_fingerprint": "53b8645b4c03926657fc5c66a615f4df08496a934a5b8ffd7bffa32353485b5b",
+      "grader_fingerprint": "0c6857d81b537a7826a0fde5909a4c3820a7d66f24f09ef83f465c9154e80862",
+      "grader_revision": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "completed",
+          "result": "run-20261207003856-7f40f2/summarize__target__absent__r1/attempt-1",
+          "execution_fingerprint": "53b8645b4c03926657fc5c66a615f4df08496a934a5b8ffd7bffa32353485b5b",
+          "terminal_status": "completed",
+          "error": null,
+          "grade": {
+            "schema_version": 1,
+            "grader_revision": "e2b53b9f9ecb893bc6f1270f5d7e33b01da65e30e1e5a8858a4ee9eeba395ac0",
+            "passed": false,
+            "assertions": [
+              {
+                "name": "summary total matches the held-out table",
+                "id": "summary total matches the held-out table",
+                "passed": false,
+                "outcome": "failed",
+                "diagnostic": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'Total: 42\\n'\n- 'total 42\\n'\n",
+                "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ 'Total: 42\\n'\n- 'total 42\\n'\n",
+                "grader_revision": "e2b53b9f9ecb893bc6f1270f5d7e33b01da65e30e1e5a8858a4ee9eeba395ac0"
+              },
+              {
+                "name": "ACP records a completed edit or execution",
+                "id": "ACP records a completed edit or execution",
+                "passed": true,
+                "outcome": "passed",
+                "diagnostic": null,
+                "grader_revision": "e2b53b9f9ecb893bc6f1270f5d7e33b01da65e30e1e5a8858a4ee9eeba395ac0"
+              }
+            ]
+          },
+          "recording_id": "2b12de13f2dcd622118336ae5639e08129a7ce63591a264d31791afa7ab18434",
+          "replay_fingerprint": "1af3230f755cf0047490136a57ee56bd36cab7d9bf1c81b109890623b800a5ba"
+        }
+      ],
+      "allowed_tools": null,
+      "replay_fingerprint": "1af3230f755cf0047490136a57ee56bd36cab7d9bf1c81b109890623b800a5ba"
+    },
+    {
+      "id": "summarize__target__discovery__r1",
+      "case_id": "summarize",
+      "configuration_id": "target",
+      "harness": "cursor",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "mode": "discovery",
+      "repeat": 1,
+      "attempt": 1,
+      "status": "completed",
+      "selected": true,
+      "result": "run-20261207003856-7f40f2/summarize__target__discovery__r1/attempt-1",
+      "base_prompt": "Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.",
+      "prompt": "Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.",
+      "execution_fingerprint": "b664d091e8b4679a9a637adc0fd63a0da8f71d3674d2adf354de84379b1f7d88",
+      "grader_fingerprint": "0c6857d81b537a7826a0fde5909a4c3820a7d66f24f09ef83f465c9154e80862",
+      "grader_revision": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "completed",
+          "result": "run-20261207003856-7f40f2/summarize__target__discovery__r1/attempt-1",
+          "execution_fingerprint": "b664d091e8b4679a9a637adc0fd63a0da8f71d3674d2adf354de84379b1f7d88",
+          "terminal_status": "completed",
+          "error": null,
+          "grade": {
+            "schema_version": 1,
+            "grader_revision": "e2b53b9f9ecb893bc6f1270f5d7e33b01da65e30e1e5a8858a4ee9eeba395ac0",
+            "passed": true,
+            "assertions": [
+              {
+                "name": "summary total matches the held-out table",
+                "id": "summary total matches the held-out table",
+                "passed": true,
+                "outcome": "passed",
+                "diagnostic": null,
+                "grader_revision": "e2b53b9f9ecb893bc6f1270f5d7e33b01da65e30e1e5a8858a4ee9eeba395ac0"
+              },
+              {
+                "name": "ACP records a completed edit or execution",
+                "id": "ACP records a completed edit or execution",
+                "passed": true,
+                "outcome": "passed",
+                "diagnostic": null,
+                "grader_revision": "e2b53b9f9ecb893bc6f1270f5d7e33b01da65e30e1e5a8858a4ee9eeba395ac0"
+              }
+            ]
+          },
+          "recording_id": "c2ad7694efedf8195a50a888864b24670de9044fe1f7e4b5db96d123298a9821",
+          "replay_fingerprint": "79a765e9e47f718d894da5af3351c4dc0cbcdb7964cd606165e2f7a6d576b118"
+        }
+      ],
+      "allowed_tools": null,
+      "replay_fingerprint": "79a765e9e47f718d894da5af3351c4dc0cbcdb7964cd606165e2f7a6d576b118"
+    }
+  ],
+  "comparisons": [
+    {
+      "case_id": "summarize",
+      "configuration_id": "target",
+      "repeat": 1,
+      "harness": "cursor",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "base_prompt": "Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.",
+      "arms": {
+        "absent": {
+          "id": "summarize__target__absent__r1",
+          "status": "completed",
+          "result": "run-20261207003856-7f40f2/summarize__target__absent__r1/attempt-1",
+          "prompt": "Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.",
+          "attempt": 1
+        },
+        "discovery": {
+          "id": "summarize__target__discovery__r1",
+          "status": "completed",
+          "result": "run-20261207003856-7f40f2/summarize__target__discovery__r1/attempt-1",
+          "prompt": "Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.",
+          "attempt": 1
+        }
+      }
+    }
+  ],
+  "observer_errors": [],
+  "gates": {
+    "quality": {
+      "pass": [
+        "discovery"
+      ],
+      "allowFailure": [
+        "absent"
+      ]
+    }
+  }
+}

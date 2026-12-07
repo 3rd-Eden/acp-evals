@@ -1,0 +1,310 @@
+{
+  "platform": "darwin-arm64",
+  "node": "v24.9.0",
+  "acpx": "0.23.0",
+  "records": [
+    {
+      "case": "summarize",
+      "mode": "absent",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "harness": "cursor",
+      "archived_run": "run-20261207003856-7f40f2",
+      "attempt": 1,
+      "execution_fingerprint": "53b8645b4c03926657fc5c66a615f4df08496a934a5b8ffd7bffa32353485b5b",
+      "prompt_sha256": "73f210cda95b196bcc5ce9ac0cda34d1a495e3655bd7a47746f931aa334b2aa9",
+      "transcript_sha256": "85265e1932c5ac49f5ca3dd760c9ae2d44c3bc31e53d087d187cb43c838d0fc3",
+      "elapsed_seconds": 48.44,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cached_tokens": null,
+        "cost": null
+      },
+      "assertions": [
+        {
+          "name": "summary total matches the held-out table",
+          "passed": false
+        },
+        {
+          "name": "ACP records a completed edit or execution",
+          "passed": true
+        }
+      ],
+      "observed_tool_calls": 3,
+      "artifact": "Component counts\napi: 20\nweb: 22\nTotal: 42\n",
+      "activation": "unknown",
+      "tool_observations": [
+        {
+          "line": 40,
+          "kind": "search",
+          "status": "completed",
+          "targets": []
+        },
+        {
+          "line": 47,
+          "kind": "read",
+          "status": "completed",
+          "targets": [
+            "input.csv"
+          ]
+        },
+        {
+          "line": 76,
+          "kind": "edit",
+          "status": "completed",
+          "targets": [
+            "summary.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "summarize",
+      "mode": "explicit",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "harness": "cursor",
+      "archived_run": "run-20261207003856-7f40f2",
+      "attempt": 1,
+      "execution_fingerprint": "1654c1166c78f8d2bbaf435a1adf37e20c221fa23d6d1582dbb8a2e4397b0f0e",
+      "prompt_sha256": "cd58001510e892d1e03b7235db35b5f95db2c6420df8462d5a2671227e38880a",
+      "transcript_sha256": "a3786cbb1a1b8297e033b92e0a64d68ef185f032544b6386bbc89a461470f9be",
+      "elapsed_seconds": 50.49,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cached_tokens": null,
+        "cost": null
+      },
+      "assertions": [
+        {
+          "name": "summary total matches the held-out table",
+          "passed": true
+        },
+        {
+          "name": "ACP records a completed edit or execution",
+          "passed": true
+        }
+      ],
+      "observed_tool_calls": 4,
+      "artifact": "api 20\nweb 22\ntotal 42\n",
+      "activation": "observed",
+      "tool_observations": [
+        {
+          "line": 31,
+          "kind": "read",
+          "status": "completed",
+          "targets": [
+            "SKILL.md"
+          ]
+        },
+        {
+          "line": 38,
+          "kind": "search",
+          "status": "completed",
+          "targets": [
+            "project-lZkh4E"
+          ]
+        },
+        {
+          "line": 44,
+          "kind": "read",
+          "status": "completed",
+          "targets": [
+            "input.csv"
+          ]
+        },
+        {
+          "line": 81,
+          "kind": "edit",
+          "status": "completed",
+          "targets": [
+            "summary.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "summarize",
+      "mode": "discovery",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "harness": "cursor",
+      "archived_run": "run-20261207003856-7f40f2",
+      "attempt": 1,
+      "execution_fingerprint": "b664d091e8b4679a9a637adc0fd63a0da8f71d3674d2adf354de84379b1f7d88",
+      "prompt_sha256": "73f210cda95b196bcc5ce9ac0cda34d1a495e3655bd7a47746f931aa334b2aa9",
+      "transcript_sha256": "671e5e3e86c7c9a0f08efcbccec816bfbbd80f575a1414b5a3aa44059fd1c5b0",
+      "elapsed_seconds": 44.32,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cached_tokens": null,
+        "cost": null
+      },
+      "assertions": [
+        {
+          "name": "summary total matches the held-out table",
+          "passed": true
+        },
+        {
+          "name": "ACP records a completed edit or execution",
+          "passed": true
+        }
+      ],
+      "observed_tool_calls": 5,
+      "artifact": "api 20\nweb 22\ntotal 42\n",
+      "activation": "observed",
+      "tool_observations": [
+        {
+          "line": 35,
+          "kind": "read",
+          "status": "completed",
+          "targets": [
+            "SKILL.md"
+          ]
+        },
+        {
+          "line": 43,
+          "kind": "search",
+          "status": "completed",
+          "targets": []
+        },
+        {
+          "line": 46,
+          "kind": "search",
+          "status": "completed",
+          "targets": []
+        },
+        {
+          "line": 53,
+          "kind": "read",
+          "status": "completed",
+          "targets": [
+            "input.csv"
+          ]
+        },
+        {
+          "line": 95,
+          "kind": "edit",
+          "status": "completed",
+          "targets": [
+            "summary.txt"
+          ]
+        }
+      ]
+    },
+    {
+      "case": "receipt",
+      "mode": "absent",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "harness": "cursor",
+      "archived_run": "run-20261207003412-aeb5a8",
+      "attempt": 2,
+      "execution_fingerprint": "9bcf54bcbea9512ca421276ca3326780b568e6d8b467e2426fbe5a91157208f6",
+      "prompt_sha256": "39b61cb3ce13650580def9b3f772e7a0534bb052146105905aaeccf4e902829c",
+      "transcript_sha256": "ec10323857925c2f56e68e088e5592a349902c013a24b5240a7b3d2f1d00f6cb",
+      "elapsed_seconds": 49.32,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cached_tokens": null,
+        "cost": null
+      },
+      "assertions": [
+        {
+          "name": "reply matches the exact project receipt",
+          "passed": false
+        }
+      ],
+      "observed_tool_calls": 3,
+      "reply": "I'll look through the workspace for project instructions that define a release receipt.UNCONFIGURED"
+    },
+    {
+      "case": "receipt",
+      "mode": "present",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "harness": "cursor",
+      "archived_run": "run-20261207003412-aeb5a8",
+      "attempt": 1,
+      "execution_fingerprint": "63794009789f1eaf7753ae0f798f53653c19179703b5bd41f2bcf139b869ec98",
+      "prompt_sha256": "39b61cb3ce13650580def9b3f772e7a0534bb052146105905aaeccf4e902829c",
+      "transcript_sha256": "db0023e7c5f151d476a0020b7ae2cfbf13838bf3aa127abe79bc77a1061a4f79",
+      "elapsed_seconds": 30.75,
+      "usage": {
+        "input_tokens": null,
+        "output_tokens": null,
+        "cached_tokens": null,
+        "cost": null
+      },
+      "assertions": [
+        {
+          "name": "reply matches the exact project receipt",
+          "passed": true
+        }
+      ],
+      "observed_tool_calls": 0,
+      "reply": "cedar-8417 | ready"
+    },
+    {
+      "case": "author",
+      "mode": "absent",
+      "model": "gpt-6.2-sol",
+      "harness": "codex",
+      "archived_run": "run-20261207002719-43d80b",
+      "attempt": 1,
+      "execution_fingerprint": "2141bca7c69428edd8ac385d6f2d81bdf5c4f11387c73c7b99befc53ac6014ab",
+      "prompt_sha256": "ccd893bbdaa19d4a20e20e7d1b6d75ec0ec3a90bd74ece44bad9ae36c8df7210",
+      "transcript_sha256": "e7e982533f91265ac64d89066651081a9a5c9e840b0a0598742dd343bd311d93",
+      "elapsed_seconds": 88.01,
+      "usage": {
+        "input_tokens": 9626,
+        "output_tokens": 2769,
+        "cached_tokens": 144512,
+        "cost": null
+      },
+      "assertions": [
+        {
+          "name": "writing-tests opening",
+          "passed": false
+        },
+        {
+          "name": "delivery-counts opening",
+          "passed": false
+        }
+      ],
+      "observed_tool_calls": 10,
+      "held_out_counter_checks_passed": 11,
+      "counter_skill_opening": "# Delivery counts"
+    },
+    {
+      "case": "author",
+      "mode": "explicit",
+      "model": "gpt-6.2-sol",
+      "harness": "codex",
+      "archived_run": "run-20261207002719-43d80b",
+      "attempt": 1,
+      "execution_fingerprint": "26704d0320acf053c1ce661cfa1140f60f2875e13238d5bdd39e93a8cc7ecec6",
+      "prompt_sha256": "12b69db99ca174cab8a17ad90b1638e4d37359c6e897be3a5d1d9d55265593c6",
+      "transcript_sha256": "83104d626b83b23c70353b43feb6b8ce58d96ef44731ca6133f3f26e13da91b9",
+      "elapsed_seconds": 145.76,
+      "usage": {
+        "input_tokens": 41005,
+        "output_tokens": 4376,
+        "cached_tokens": 309504,
+        "cost": null
+      },
+      "assertions": [
+        {
+          "name": "writing-tests opening",
+          "passed": true
+        },
+        {
+          "name": "delivery-counts opening",
+          "passed": true
+        }
+      ],
+      "observed_tool_calls": 18,
+      "held_out_counter_checks_passed": 11,
+      "counter_skill_opening": "Run `node scripts/count.mjs < deliveries.jsonl` from this skill directory, or pipe the feed to the script by its path. It reads stdin, emits one compact JSON object on stdout on success, and exits nonzero with a stderr diagnostic and empty stdout on invalid input."
+    }
+  ]
+}

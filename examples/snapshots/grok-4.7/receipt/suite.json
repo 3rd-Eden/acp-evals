@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "suite_id": "release-receipt",
+  "run_id": "run-20261207003412-aeb5a8",
+  "suite_status": "complete",
+  "result_root": ".",
+  "client_version": "0.23.0",
+  "counts": {
+    "planned": 2,
+    "completed": 2,
+    "failed": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "interrupted": 0
+  },
+  "cells": [
+    {
+      "id": "receipt__target__absent__r1",
+      "case_id": "receipt",
+      "configuration_id": "target",
+      "harness": "cursor",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "mode": "absent",
+      "repeat": 1,
+      "attempt": 2,
+      "status": "completed",
+      "selected": true,
+      "result": "run-20261207003412-aeb5a8/receipt__target__absent__r1/attempt-2",
+      "base_prompt": "Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.",
+      "prompt": "Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.",
+      "execution_fingerprint": "9bcf54bcbea9512ca421276ca3326780b568e6d8b467e2426fbe5a91157208f6",
+      "grader_fingerprint": "46f36c750c6a8b2f4f2f8033988902574e99bd9f3d788b62e407e7bf3da3a795",
+      "grader_revision": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "interrupted",
+          "result": "run-20261207003412-aeb5a8/receipt__target__absent__r1/attempt-1",
+          "execution_fingerprint": "9bcf54bcbea9512ca421276ca3326780b568e6d8b467e2426fbe5a91157208f6",
+          "terminal_status": null,
+          "error": null,
+          "grade": null,
+          "replay_fingerprint": "410c612a56474bdb485f84ff0f739314d4a533892401466c4587ccdda3891a7d"
+        },
+        {
+          "attempt": 2,
+          "status": "completed",
+          "result": "run-20261207003412-aeb5a8/receipt__target__absent__r1/attempt-2",
+          "execution_fingerprint": "9bcf54bcbea9512ca421276ca3326780b568e6d8b467e2426fbe5a91157208f6",
+          "terminal_status": "completed",
+          "error": null,
+          "grade": {
+            "schema_version": 1,
+            "grader_revision": "f5b8a930dcc24a6519de80ec8fdd866635c2c35b5c37bb9e9a8e6064e03856fb",
+            "passed": false,
+            "assertions": [
+              {
+                "name": "reply matches the exact project receipt",
+                "id": "reply matches the exact project receipt",
+                "passed": false,
+                "outcome": "failed",
+                "diagnostic": "Expected values to be strictly equal:\n+ actual - expected\n\n+ \"I'll look through the workspace for project instructions that define a release receipt.UNCONFIGURED\"\n- 'cedar-8417 | ready'\n",
+                "error": "Expected values to be strictly equal:\n+ actual - expected\n\n+ \"I'll look through the workspace for project instructions that define a release receipt.UNCONFIGURED\"\n- 'cedar-8417 | ready'\n",
+                "grader_revision": "f5b8a930dcc24a6519de80ec8fdd866635c2c35b5c37bb9e9a8e6064e03856fb"
+              }
+            ]
+          },
+          "replay_fingerprint": "410c612a56474bdb485f84ff0f739314d4a533892401466c4587ccdda3891a7d",
+          "recording_id": "4f7fed4ca9606786f042bce02bc516934e613483f53cda675bc43a37640cab49"
+        }
+      ],
+      "allowed_tools": null,
+      "replay_fingerprint": "410c612a56474bdb485f84ff0f739314d4a533892401466c4587ccdda3891a7d"
+    },
+    {
+      "id": "receipt__target__present__r1",
+      "case_id": "receipt",
+      "configuration_id": "target",
+      "harness": "cursor",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "mode": "present",
+      "repeat": 1,
+      "attempt": 1,
+      "status": "completed",
+      "selected": true,
+      "result": "run-20261207003412-aeb5a8/receipt__target__present__r1/attempt-1",
+      "base_prompt": "Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.",
+      "prompt": "Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.",
+      "execution_fingerprint": "63794009789f1eaf7753ae0f798f53653c19179703b5bd41f2bcf139b869ec98",
+      "grader_fingerprint": "46f36c750c6a8b2f4f2f8033988902574e99bd9f3d788b62e407e7bf3da3a795",
+      "grader_revision": null,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": "completed",
+          "result": "run-20261207003412-aeb5a8/receipt__target__present__r1/attempt-1",
+          "execution_fingerprint": "63794009789f1eaf7753ae0f798f53653c19179703b5bd41f2bcf139b869ec98",
+          "terminal_status": "completed",
+          "error": null,
+          "grade": {
+            "schema_version": 1,
+            "grader_revision": "f5b8a930dcc24a6519de80ec8fdd866635c2c35b5c37bb9e9a8e6064e03856fb",
+            "passed": true,
+            "assertions": [
+              {
+                "name": "reply matches the exact project receipt",
+                "id": "reply matches the exact project receipt",
+                "passed": true,
+                "outcome": "passed",
+                "diagnostic": null,
+                "grader_revision": "f5b8a930dcc24a6519de80ec8fdd866635c2c35b5c37bb9e9a8e6064e03856fb"
+              }
+            ]
+          },
+          "replay_fingerprint": "fda7338c411d277c346cc764224f9a49cd91cfee63af9d7407e1b6c1c0297381",
+          "recording_id": "c43a02ce9fe8500f7e60ed7196a6f51c0f8384b50f68ac9e1c90a3cdea5e5d8f"
+        }
+      ],
+      "allowed_tools": null,
+      "replay_fingerprint": "fda7338c411d277c346cc764224f9a49cd91cfee63af9d7407e1b6c1c0297381"
+    }
+  ],
+  "comparisons": [
+    {
+      "case_id": "receipt",
+      "configuration_id": "target",
+      "repeat": 1,
+      "harness": "cursor",
+      "model": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+      "base_prompt": "Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.",
+      "arms": {
+        "absent": {
+          "id": "receipt__target__absent__r1",
+          "status": "completed",
+          "result": "run-20261207003412-aeb5a8/receipt__target__absent__r1/attempt-2",
+          "prompt": "Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.",
+          "attempt": 2
+        },
+        "present": {
+          "id": "receipt__target__present__r1",
+          "status": "completed",
+          "result": "run-20261207003412-aeb5a8/receipt__target__present__r1/attempt-1",
+          "prompt": "Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.",
+          "attempt": 1
+        }
+      }
+    }
+  ],
+  "observer_errors": [],
+  "gates": {
+    "quality": {
+      "pass": [
+        "present"
+      ],
+      "allowFailure": [
+        "absent"
+      ]
+    }
+  }
+}

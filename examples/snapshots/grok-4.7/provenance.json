@@ -1,0 +1,29 @@
+{
+  "source": "Archived Cursor ACP runs with Grok 4.7 and acpx 0.23.0, captured on 2026-12-07 UTC.",
+  "archive_projection": [
+    "Retains only the four completed attempts listed. Historical grade summaries are retained in the suite manifest. Failed, interrupted, and unrelated attempts, stderr, and grade sidecars are omitted.",
+    "Removes available_commands_update rows containing unrelated installed command and skill catalogs and agent_thought_chunk rows containing internal reasoning. Retains all agent_message_chunk rows and all tool actions and statuses.",
+    "Removes the authentication catalog and alternate model catalogs from handshake responses, retaining protocol version, configured model values and session IDs.",
+    "Replaces absolute temporary workspace prefixes in events.jsonl and run.json with consistent /recorded-workspaces placeholders. Redacts the local account name in the receipt baseline ls output.",
+    "For the replay schema, run.json carries a suite-attempt binding and explicit null allowed_tools. The interrupted receipt attempt is retained as a suite manifest descriptor only.",
+    "The seal records the originally empty receipt baseline workspace so it can be restored when the snapshot is replayed after checkout."
+  ],
+  "recordings": [
+    {
+      "result": "skill/run-20261207003856-7f40f2/summarize__target__absent__r1/attempt-1",
+      "original_events_sha256": "85265e1932c5ac49f5ca3dd760c9ae2d44c3bc31e53d087d187cb43c838d0fc3"
+    },
+    {
+      "result": "skill/run-20261207003856-7f40f2/summarize__target__discovery__r1/attempt-1",
+      "original_events_sha256": "671e5e3e86c7c9a0f08efcbccec816bfbbd80f575a1414b5a3aa44059fd1c5b0"
+    },
+    {
+      "result": "receipt/run-20261207003412-aeb5a8/receipt__target__absent__r1/attempt-2",
+      "original_events_sha256": "ec10323857925c2f56e68e088e5592a349902c013a24b5240a7b3d2f1d00f6cb"
+    },
+    {
+      "result": "receipt/run-20261207003412-aeb5a8/receipt__target__present__r1/attempt-1",
+      "original_events_sha256": "db0023e7c5f151d476a0020b7ae2cfbf13838bf3aa127abe79bc77a1061a4f79"
+    }
+  ]
+}

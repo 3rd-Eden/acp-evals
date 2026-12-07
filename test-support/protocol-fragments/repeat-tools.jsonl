@@ -1,0 +1,7 @@
+{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"go"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"read","locations":[{"path":".agents/skills/summarize/SKILL.md"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-2","title":"write","locations":[{"path":"summary.txt"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":120,"size":1000,"inputTokens":20,"outputTokens":8,"cachedTokens":4,"modelCalls":1,"cost":{"amount":1,"currency":"USD"}}}}
+{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}

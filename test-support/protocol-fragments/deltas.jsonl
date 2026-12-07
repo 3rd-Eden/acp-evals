@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"go"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":80,"size":1000,"deltas":{"inputTokens":10,"outputTokens":3,"cachedTokens":2,"modelCalls":1}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":90,"size":1000,"deltas":{"inputTokens":7,"outputTokens":1,"cachedTokens":0,"modelCalls":1}}}}
+{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}

@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "workspace_path": "/recorded-workspaces/run-20261207003856-7f40f2/summarize__target__absent__r1/attempt-1/workspace",
+  "task": "summarize",
+  "mode": "absent",
+  "model_requested": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+  "model_confirmed": "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+  "harness": "cursor",
+  "protocol_version": 1,
+  "stop_reason": "end_turn",
+  "started_at": "2026-12-07T00:38:56.184Z",
+  "ended_at": "2026-12-07T00:39:44.622Z",
+  "elapsed_seconds": 48.44,
+  "transport_exit": 0,
+  "transport_signal": null,
+  "process_exit": 0,
+  "terminal_status": "completed",
+  "error": null,
+  "allowed_tools": null,
+  "recording_context": {
+    "suite_id": "instructions",
+    "run_id": "run-20261207003856-7f40f2",
+    "cell_id": "summarize__target__absent__r1",
+    "attempt": 1,
+    "execution_fingerprint": "53b8645b4c03926657fc5c66a615f4df08496a934a5b8ffd7bffa32353485b5b",
+    "replay_fingerprint": "1af3230f755cf0047490136a57ee56bd36cab7d9bf1c81b109890623b800a5ba"
+  }
+}

@@ -1,0 +1,1 @@
+Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.

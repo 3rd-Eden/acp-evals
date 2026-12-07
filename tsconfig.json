@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "module": "NodeNext",
+    "target": "ES2024",
+    "types": ["node"]
+  },
+  "include": ["cli.mjs", "index.mjs", "examples/*.eval.mjs"]
+}

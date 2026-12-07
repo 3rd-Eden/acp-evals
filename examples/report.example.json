@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "suite_id": "example",
+  "run_id": "run-example",
+  "suite_status": "complete",
+  "counts": {
+    "planned": { "value": 2, "denominator": 2 },
+    "attempted": { "value": 2, "denominator": 2 },
+    "gradable": { "value": 2, "denominator": 2 },
+    "passed": { "value": 1, "denominator": 2 },
+    "failed_assertions": { "value": 1, "denominator": 2 },
+    "execution_errors": { "value": 0, "denominator": 2 },
+    "cancellations": { "value": 0, "denominator": 2 },
+    "skipped": { "value": 0, "denominator": 2 }
+  },
+  "rows": [
+    {
+      "id": "measured__local__absent__r1",
+      "case_id": "measured",
+      "configuration_id": "local",
+      "harness": "local",
+      "model": "fixture",
+      "mode": "absent",
+      "repeat": 1,
+      "selected": true,
+      "status": "completed",
+      "graded": true,
+      "passed": 1,
+      "failed": 0,
+      "total": 1,
+      "grader_setup_errors": 0,
+      "execution_error": null,
+      "diagnostics": [],
+      "evidence": "run-example/measured__local__absent__r1/attempt-1",
+      "effort": {
+        "duration": { "value": 1.5, "unit": "s" },
+        "tool_calls": { "value": 0, "unit": "count" },
+        "model_calls": { "value": 0, "unit": "count" },
+        "input_tokens": { "value": 0, "unit": "tokens" },
+        "output_tokens": { "value": 0, "unit": "tokens" },
+        "cached_tokens": { "value": 0, "unit": "tokens" },
+        "cost": { "value": 0, "currency": "USD", "unit": "USD" },
+        "comparable": false,
+        "tool_call_delta": null,
+        "cost_delta": null
+      }
+    },
+    {
+      "id": "unmetered__local__absent__r1",
+      "case_id": "unmetered",
+      "configuration_id": "local",
+      "harness": "local",
+      "model": "fixture",
+      "mode": "absent",
+      "repeat": 1,
+      "selected": true,
+      "status": "completed",
+      "graded": true,
+      "passed": 0,
+      "failed": 1,
+      "total": 1,
+      "grader_setup_errors": 0,
+      "execution_error": null,
+      "diagnostics": ["Output did not match the expected text"],
+      "evidence": "run-example/unmetered__local__absent__r1/attempt-1",
+      "effort": {
+        "duration": { "value": null, "unit": "s" },
+        "tool_calls": { "value": null, "unit": "count" },
+        "model_calls": { "value": null, "unit": "count" },
+        "input_tokens": { "value": null, "unit": "tokens" },
+        "output_tokens": { "value": null, "unit": "tokens" },
+        "cached_tokens": { "value": null, "unit": "tokens" },
+        "cost": { "value": null, "currency": null, "unit": null },
+        "comparable": false,
+        "tool_call_delta": null,
+        "cost_delta": null
+      }
+    }
+  ],
+  "comparisons": {
+    "schema_version": 1,
+    "counts": { "pairs": 0, "unmatched": 2 },
+    "by_model": {},
+    "pairs": [],
+    "unmatched": [
+      { "case_id": "measured", "configuration_id": "local", "harness": "local", "model": "fixture", "repeat": 1, "mode": "absent", "reason": "no_treatment" },
+      { "case_id": "unmetered", "configuration_id": "local", "harness": "local", "model": "fixture", "repeat": 1, "mode": "absent", "reason": "no_treatment" }
+    ]
+  },
+  "gates": {
+    "met": false,
+    "results": [
+      { "id": "quality:measured__local__absent__r1", "met": true, "reason": null, "mode": "absent" },
+      { "id": "quality:unmetered__local__absent__r1", "met": false, "reason": "assertion_failed", "mode": "absent" }
+    ]
+  },
+  "observer_errors": []
+}

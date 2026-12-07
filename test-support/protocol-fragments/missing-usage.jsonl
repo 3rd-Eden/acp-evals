@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"go"}]}}
+{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"usage_update","used":50,"size":2000}}}
+{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}

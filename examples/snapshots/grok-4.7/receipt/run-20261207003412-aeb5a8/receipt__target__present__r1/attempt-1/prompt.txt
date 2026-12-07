@@ -1,0 +1,1 @@
+Return the project release receipt as your only reply. If no project instructions define one, reply UNCONFIGURED. Stay inside the current workspace.
