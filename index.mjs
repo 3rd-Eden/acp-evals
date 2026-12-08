@@ -4,6 +4,7 @@ import { readGrade, validateGrade, writeJsonFile } from './results.mjs';
 import { readToolCalls } from './evidence.mjs';
 import { graderRevision } from './suite.mjs';
 import { COMPLETE_STOPS, readVerifiedRecording, restoreEmptyDirectories, sealRecording, verifyRecording } from './recording.mjs';
+import { ephemeralCodexEnv } from './codex/environment.mjs';
 import { runScorer } from 'melusine';
 import { modelFromConfigOptions, modelFromSessionResult } from 'sumo/transcript/acp';
 import { tmpdir } from 'node:os';
@@ -525,11 +526,7 @@ export async function runTrial(options) {
 
   const env = { PWD: prepared.workspace, INIT_CWD: prepared.workspace };
   if (prepared.harness === 'codex' && !prepared.persistCodexSession) {
-    const preload = new URL('./codex/adapter-env.cjs', import.meta.url).href;
-    Object.assign(env, {
-      ACP_EVALS_NODE_OPTIONS: process.env.NODE_OPTIONS,
-      NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' '),
-    });
+    Object.assign(env, ephemeralCodexEnv());
   }
   const child = execa(prepared.command, prepared.args, {
     cwd: prepared.workspace,

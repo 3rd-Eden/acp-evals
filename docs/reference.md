@@ -52,6 +52,8 @@ Each configuration needs `id`, `harness`, and `model`. Optional fields include `
 
 With `harness: 'codex'` and the official `@agentclientprotocol/codex-acp` adapter, live trials start ephemeral Codex chats. Codex keeps them out of Recent. The runner still saves ACP events, the workspace, grades and usage under `--out`. Replay works offline from that directory. Set `persistCodexSession: true` on a configuration or in `runTrial` options when a trial needs a durable Codex chat, for example to inspect its rollout. Third-party adapters control their own session storage.
 
+For other ACP clients, set the agent command to `ephemeral-codex-acp`. This executable starts the official Codex adapter over standard input and output with the same ephemeral session setting.
+
 ## Interpret effort
 
 The JSON report lists the outcome and relative evidence path for each trial, then the paired comparisons and gate decisions. [Example report](../examples/report.example.json)
