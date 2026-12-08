@@ -57,7 +57,15 @@ Live trials request temporary sessions where the harness has a storage control. 
 | Codex | `codex-ephemeral` | The official adapter starts an ephemeral Codex thread. |
 | Claude Code | `claude-no-transcript` | The official adapter receives the SDK option `persistSession: false` on `session/new`. |
 | OpenCode | `opencode-memory` | The CLI receives `OPENCODE_DB=:memory:` for this process. |
-| Cursor, Gemini, Grok Build, Copilot, and other harnesses | `adapter-default` | The adapter controls storage. For example, Cursor can save one-shot ACP sessions in its own history. |
+| Cursor | `cursor-private-profile` | Cursor writes its ACP store under a temporary `CURSOR_CONFIG_DIR`. |
+| Grok Build | `grok-private-profile` | A private `GROK_HOME` holds the review and its index. The CLI uses the existing sign-in. |
+| GitHub Copilot | `copilot-private-profile` | A private `COPILOT_HOME` holds the session and index. The profile sets `remoteExport` and `remoteSessions` to false to disable account history sync and remote control. |
+| Gemini CLI with an environment API key | `gemini-api-key-private-profile` | A private `GEMINI_CLI_HOME` holds the chat files. The process must have `GEMINI_API_KEY` and an eligible user profile. |
+| Other Gemini sign-ins and other harnesses | `adapter-default` | The adapter uses its existing profile and can retain the chat. |
+
+The private profiles reuse the harness settings and resources needed for the run. Each process gets a separate directory outside the trial workspace. The runner removes it when the run finishes or fails. A hard kill or machine crash can leave a temporary directory on disk.
+
+Gemini keeps its normal profile when there is no environment API key, when Google login or Vertex is configured, or when the user profile contains a Google sign-in. See the [live verification](verification/harness-history.md) for the routes tested.
 
 `session_storage_request` identifies the requested setting. Third-party adapters and versions can handle it differently. Live comparisons include changes to the storage strategy. Existing recordings still replay offline.
 

@@ -72,7 +72,13 @@ test('grading a legacy recording recovers the revision comparison settings offli
   const { cells } = await gradeSuiteResults(recordedReceiptSuite, { resultRoot: root, filter });
   const saved = cells.find(cell => cell.id === planned.id).attempts.at(-1);
   assert.equal(saved.comparison_fingerprint, undefined);
-  assert.equal(saved.grade.comparison_fingerprint, planned.attempts[0].comparison_fingerprint);
+  const historicalSettings = {
+    ...recordedReceiptSuite,
+    configurations: recordedReceiptSuite.configurations.map(config => ({ ...config, persistSession: true })),
+  };
+  const historical = planSuite(historicalSettings, { resultRoot: root, filter }).cells.find(cell => cell.id === planned.id);
+  assert.equal(saved.grade.comparison_fingerprint, historical.attempts[0].comparison_fingerprint);
+  assert.notEqual(saved.grade.comparison_fingerprint, planned.attempts[0].comparison_fingerprint);
   assert.match(saved.grade.comparison_fingerprint, /^[0-9a-f]{64}$/);
 });
 

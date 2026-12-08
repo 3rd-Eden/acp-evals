@@ -4,7 +4,7 @@ import { readGrade, validateGrade, writeJsonFile } from './results.mjs';
 import { readToolCalls } from './evidence.mjs';
 import { graderRevision } from './suite.mjs';
 import { COMPLETE_STOPS, readVerifiedRecording, restoreEmptyDirectories, sealRecording, verifyRecording } from './recording.mjs';
-import { sessionEnv, sessionStrategy } from './session/persistence.mjs';
+import { withSessionEnv, sessionStrategy } from './session/persistence.mjs';
 import { runScorer } from 'melusine';
 import { modelFromConfigOptions, modelFromSessionResult } from 'sumo/transcript/acp';
 import { tmpdir } from 'node:os';
@@ -170,12 +170,11 @@ function validateOptions(options) {
   const { persistCodexSession = false, persistSession = harness === 'codex' && persistCodexSession } = options;
   if (typeof persistSession !== 'boolean') throw new Error('persistSession must be a boolean');
   if (typeof persistCodexSession !== 'boolean') throw new Error('persistCodexSession must be a boolean');
-  return { task, prompt, fixtures, instructions, mode, result: resolve(result), model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs, persistSession, recordingContext: options.recordingContext };
+  return { task, prompt, fixtures, instructions, mode, result: resolve(result), model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs, persistSession, recordingContext: options.recordingContext, evidenceRoot: options.evidenceRoot };
 }
 
 // Resolve every input before creating the result directory or starting a process.
-function prepareTrial(options) {
-  const config = validateOptions(options);
+function prepareTrial(config) {
   const workspace = join(config.result, 'workspace');
   const staged = [];
   for (const [destination, source] of Object.entries(config.fixtures)) {
@@ -248,7 +247,7 @@ function prepareTrial(options) {
     return {
       ...config,
       workspace: liveWorkspace,
-      evidenceRoot: realpathSync(options.evidenceRoot ?? config.result),
+      evidenceRoot: realpathSync(config.evidenceRoot ?? config.result),
       prompt,
       command,
       args,
@@ -513,7 +512,12 @@ function rememberDiagnostic(stderrPath, error) {
  * @throws {Error} Rejects for invalid options, staging failures, or an unwritable archive.
  */
 export async function runTrial(options) {
-  const prepared = prepareTrial(options);
+  const config = validateOptions(options);
+  return withSessionEnv(config.harness, config.persistSession || config.signal?.aborted, env => runPreparedTrial(config, env));
+}
+
+async function runPreparedTrial(config, sessionSettings) {
+  const prepared = prepareTrial(config);
   const startedHr = performance.now();
   const startedAt = new Date().toISOString();
   if (prepared.signal?.aborted) {
@@ -528,8 +532,7 @@ export async function runTrial(options) {
     return record;
   }
 
-  const env = { PWD: prepared.workspace, INIT_CWD: prepared.workspace };
-  Object.assign(env, sessionEnv(prepared.harness, prepared.persistSession));
+  const env = { ...sessionSettings, PWD: prepared.workspace, INIT_CWD: prepared.workspace };
   const child = execa(prepared.command, prepared.args, {
     cwd: prepared.workspace,
     env,
