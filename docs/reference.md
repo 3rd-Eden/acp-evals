@@ -50,9 +50,22 @@ Import these names from `acp-evals`. Paths named `result` refer to **one trial a
 
 Each configuration needs `id`, `harness`, and `model`. Optional fields include `agentCommand` for the adapter launch command, `acpx` for the client executable, `timeoutMs` for the trial deadline, `concurrency`, and `allowedTools` for the client's tool list. Case and suite `repeats` default to one. Programmatic filters use plural keys, for example `{ cases: ['receipt'], modes: ['present'], repeats: [1] }`. Use identical harness settings within a baseline/treatment pair. [Suite authoring](authoring.md)
 
-With `harness: 'codex'` and the official `@agentclientprotocol/codex-acp` adapter, live trials start ephemeral Codex chats. Codex keeps them out of Recent. The runner still saves ACP events, the workspace, grades and usage under `--out`. Replay works offline from that directory. Set `persistCodexSession: true` on a configuration or in `runTrial` options when a trial needs a durable Codex chat, for example to inspect its rollout. Third-party adapters control their own session storage.
+Live trials request temporary sessions where the harness has a storage control. Set `persistSession: true` on a configuration or in `runTrial` to use the adapter's normal storage. The existing `persistCodexSession` option still works for Codex. An explicit `persistSession` takes precedence. The runner always saves its own recording under `--out` for offline replay.
 
-For other ACP clients, set the agent command to `ephemeral-codex-acp`. This executable starts the official Codex adapter over standard input and output with the same ephemeral session setting.
+| Harness | Default request in `run.json` | Effect on local history |
+| --- | --- | --- |
+| Codex | `codex-ephemeral` | The official adapter starts an ephemeral Codex thread. |
+| Claude Code | `claude-no-transcript` | The official adapter receives the SDK option `persistSession: false` on `session/new`. |
+| OpenCode | `opencode-memory` | The CLI receives `OPENCODE_DB=:memory:` for this process. |
+| Cursor, Gemini, Grok Build, Copilot, and other harnesses | `adapter-default` | The adapter controls storage. For example, Cursor can save one-shot ACP sessions in its own history. |
+
+`session_storage_request` identifies the requested setting. Third-party adapters and versions can handle it differently. Live comparisons include changes to the storage strategy. Existing recordings still replay offline.
+
+Use the same settings for a one-shot review outside an eval with `acpx-session HARNESS [acpx options] -- [exec arguments]`. It runs the bundled acpx client from the current directory and returns its output and exit status. Use `--agent COMMAND` before the separator for a custom adapter. For example:
+
+```sh
+acpx-session claude --model "$model" --approve-reads --non-interactive-permissions deny --format quiet -- -f review.txt
+```
 
 ## Interpret effort
 

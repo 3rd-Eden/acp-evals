@@ -4,7 +4,7 @@ import { readGrade, validateGrade, writeJsonFile } from './results.mjs';
 import { readToolCalls } from './evidence.mjs';
 import { graderRevision } from './suite.mjs';
 import { COMPLETE_STOPS, readVerifiedRecording, restoreEmptyDirectories, sealRecording, verifyRecording } from './recording.mjs';
-import { ephemeralCodexEnv } from './codex/environment.mjs';
+import { sessionEnv, sessionStrategy } from './session/persistence.mjs';
 import { runScorer } from 'melusine';
 import { modelFromConfigOptions, modelFromSessionResult } from 'sumo/transcript/acp';
 import { tmpdir } from 'node:os';
@@ -38,7 +38,8 @@ const TERM_GRACE_MS = 400;
  * @property {{ source: string, destination: string }} [instructions] Candidate file or skill directory and workspace-relative destination. Required outside absent mode.
  * @property {string} [acpx] Client executable override. Defaults to the bundled acpx client running under Node.
  * @property {string} [agentCommand] Custom adapter command passed to acpx.
- * @property {boolean} [persistCodexSession] Keep the Codex chat for a live Codex trial. Defaults to false.
+ * @property {boolean} [persistSession] Use the adapter’s own session storage settings. Defaults to false.
+ * @property {boolean} [persistCodexSession] Legacy Codex-only alias.
  * @property {string[]} [allowedTools] Unique tool names. Omit to use the harness default.
  * @property {number} [timeoutMs=330000] Positive transport deadline in milliseconds.
  * @property {AbortSignal} [signal] Cancels the transport and archives the attempted trial.
@@ -54,6 +55,7 @@ const TERM_GRACE_MS = 400;
  * @property {string} model_requested
  * @property {string | null} model_confirmed
  * @property {string} harness
+ * @property {string} [session_storage_request]
  * @property {string[] | null} allowed_tools
  * @property {number | null} protocol_version
  * @property {string | null} stop_reason
@@ -165,9 +167,10 @@ function validateOptions(options) {
     || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function')) {
     throw new Error('signal must be an AbortSignal');
   }
-  const { persistCodexSession = false } = options;
+  const { persistCodexSession = false, persistSession = harness === 'codex' && persistCodexSession } = options;
+  if (typeof persistSession !== 'boolean') throw new Error('persistSession must be a boolean');
   if (typeof persistCodexSession !== 'boolean') throw new Error('persistCodexSession must be a boolean');
-  return { task, prompt, fixtures, instructions, mode, result: resolve(result), model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs, persistCodexSession, recordingContext: options.recordingContext };
+  return { task, prompt, fixtures, instructions, mode, result: resolve(result), model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs, persistSession, recordingContext: options.recordingContext };
 }
 
 // Resolve every input before creating the result directory or starting a process.
@@ -441,6 +444,7 @@ function buildRecord({ prepared, startedAt, startedHr, facts, transport, spawnEr
     model_requested: prepared.model,
     model_confirmed: facts.modelConfirmed,
     harness: prepared.harness,
+    session_storage_request: sessionStrategy(prepared.harness, prepared.persistSession),
     allowed_tools: prepared.allowedTools ?? null,
     protocol_version: facts.protocolVersion,
     stop_reason: facts.stopReason,
@@ -525,9 +529,7 @@ export async function runTrial(options) {
   }
 
   const env = { PWD: prepared.workspace, INIT_CWD: prepared.workspace };
-  if (prepared.harness === 'codex' && !prepared.persistCodexSession) {
-    Object.assign(env, ephemeralCodexEnv());
-  }
+  Object.assign(env, sessionEnv(prepared.harness, prepared.persistSession));
   const child = execa(prepared.command, prepared.args, {
     cwd: prepared.workspace,
     env,

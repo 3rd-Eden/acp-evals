@@ -1,3 +1,4 @@
+import { sessionStrategy } from './session/persistence.mjs';
 import { suiteOptionsSchema, suiteSchema } from './schema.mjs';
 import pLimit from 'p-limit';
 import { readBoundGrade, readJson, readSuiteResults, recordingContext, SUITE_WRITER_LOCK, verifyAttempt, writeSuiteResults } from './results.mjs';
@@ -205,8 +206,10 @@ function expand(suite) {
             timeout_ms: config.timeoutMs,
             client_version: CLIENT_VERSION,
           };
-          const ephemeral = config.harness === 'codex' && !config.persistCodexSession;
-          const persistence = ephemeral ? { ephemeral_codex_session: true } : {};
+          const persistSession = config.persistSession ?? (config.harness === 'codex' && !!config.persistCodexSession);
+          const strategy = sessionStrategy(config.harness, persistSession);
+          const persistence = strategy === 'codex-ephemeral' ? { ephemeral_codex_session: true }
+            : strategy === 'adapter-default' ? {} : { session_storage_request: strategy };
           const comparison = { ...execution, instructions: instructions && { kind: instructions.kind, destination: instructions.destination } };
           cells.push({
             id: `${item.id}__${config.id}__${mode}__r${repeat}`,
@@ -215,7 +218,7 @@ function expand(suite) {
             harness: config.harness,
             model: config.model,
             agentCommand: config.agentCommand,
-            persistCodexSession: config.persistCodexSession,
+            persistSession,
             acpx: config.acpx,
             allowedTools: config.allowedTools,
             timeoutMs: config.timeoutMs,
@@ -231,8 +234,8 @@ function expand(suite) {
             execution_fingerprint: fingerprint({ ...execution, ...persistence }),
             replay_fingerprint: fingerprint({ ...execution, client_version: null }),
             comparison_fingerprint: fingerprint({ ...comparison, ...persistence }),
-            // Older Codex recordings can still acquire their original comparison key during offline grading.
-            legacyCodexSettings: ephemeral ? { execution: fingerprint(execution), comparison: fingerprint(comparison) } : null,
+            // Older recordings can still acquire their original comparison key during offline grading.
+            legacySessionSettings: strategy !== 'adapter-default' ? { execution: fingerprint(execution), comparison: fingerprint(comparison) } : null,
             grader_fingerprint: grader,
             grader_revision: suite.graderRevision,
             attempts: [],
@@ -512,7 +515,7 @@ async function gradeAttempt(attempt, planned) {
   let comparisonFingerprint;
   if (!attempt.comparison_fingerprint) {
     if (attempt.execution_fingerprint === planned.execution_fingerprint) comparisonFingerprint = planned.comparison_fingerprint;
-    else if (attempt.execution_fingerprint === planned.legacyCodexSettings?.execution) comparisonFingerprint = planned.legacyCodexSettings.comparison;
+    else if (attempt.execution_fingerprint === planned.legacySessionSettings?.execution) comparisonFingerprint = planned.legacySessionSettings.comparison;
   }
   return gradeTrial(attempt.result, planned.checks, {
     revision: planned.grader_revision,
@@ -551,7 +554,7 @@ async function runCell(manifest, cell, options) {
       harness: cell.harness,
       acpx: cell.acpx,
       agentCommand: cell.agentCommand,
-      persistCodexSession: cell.persistCodexSession,
+      persistSession: cell.persistSession,
       allowedTools: cell.allowedTools,
       timeoutMs: cell.timeoutMs ?? undefined,
       signal: options.signal,

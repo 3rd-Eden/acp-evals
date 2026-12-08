@@ -90,3 +90,51 @@ test('persistence changes live reuse and comparisons while keeping offline Codex
   assert.notEqual(ephemeral.attempts[0].comparison_fingerprint, persisted.attempts[0].comparison_fingerprint);
   assert.equal(ephemeral.replay_fingerprint, persisted.replay_fingerprint);
 });
+
+test('Claude opts out at session/new and preserves the client options and the rest of the stream', async t => {
+  const { execa } = await import('execa');
+  const { sessionEnv } = await import('./session/persistence.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'Claude adapter '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pkg = join(root, 'node_modules/@agentclientprotocol/claude-agent-acp');
+  mkdirSync(pkg, { recursive: true });
+  const entry = join(pkg, 'cli.mjs');
+  writeFileSync(join(pkg, 'package.json'), JSON.stringify({ bin: { 'claude-agent-acp': 'cli.mjs' } }));
+  writeFileSync(entry, "for await (const chunk of process.stdin) process.stdout.write(chunk);");
+  const other = join(root, 'other.mjs');
+  writeFileSync(other, readFileSync(entry));
+  const meta = { app: 1, claudeCode: { options: { model: 'reviewer', persistSession: true }, account: 'test' } };
+  const request = { id: 2, method: 'session/new', params: { cwd: root, _meta: meta } };
+  const prompt = '{ "method": "session/prompt", "params": {} }';
+  const input = JSON.stringify(request) + '\n' + prompt + '\n';
+  for (const [file, persist] of [[entry, false], [entry, true], [other, false]]) {
+    const { stdout } = await execa(process.execPath, [file], { env: sessionEnv('claude', persist), input });
+    const [create, turn] = stdout.split('\n');
+    const expected = structuredClone(request);
+    expected.params._meta.claudeCode.options.persistSession = file !== entry || persist;
+    assert.deepEqual(JSON.parse(create), expected);
+    assert.equal(turn, prompt);
+  }
+});
+
+test('each harness records its storage strategy and compares only matching live settings', async () => {
+  const { sessionEnv, sessionStrategy } = await import('./session/persistence.mjs');
+  for (const [harness, strategy] of [
+    ['codex', 'codex-ephemeral'], ['claude', 'claude-no-transcript'], ['opencode', 'opencode-memory'],
+    ['cursor', 'adapter-default'], ['custom', 'adapter-default'],
+  ]) {
+    assert.equal(sessionStrategy(harness, false), strategy);
+    assert.deepEqual(sessionEnv(harness, true), {});
+    const config = { id: 'check', harness, model: 'test' };
+    const plan = () => planSuite({
+      id: 'suite', configurations: [config], cases: [{ id: 'case', prompt: 'Review.', checks: { answer() {} } }],
+    }, { resultRoot: tmpdir() }).cells[0];
+    const first = plan();
+    config.persistSession = true;
+    const second = plan();
+    assert.equal(first.execution_fingerprint === second.execution_fingerprint, strategy === 'adapter-default');
+    assert.equal(first.attempts[0].comparison_fingerprint === second.attempts[0].comparison_fingerprint, strategy === 'adapter-default');
+    assert.equal(first.replay_fingerprint, second.replay_fingerprint);
+  }
+  assert.deepEqual(sessionEnv('opencode'), { OPENCODE_DB: ':memory:' });
+});

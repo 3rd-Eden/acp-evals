@@ -4,7 +4,7 @@
   "type": "module",
   "bin": {
     "acp-evals": "./cli.mjs",
-    "ephemeral-codex-acp": "./codex/adapter.mjs"
+    "acpx-session": "./session/exec.mjs"
   },
   "exports": {
     ".": "./index.mjs",
@@ -22,6 +22,7 @@
     "report.mjs",
     "cli.mjs",
     "codex",
+    "session",
     "README.md",
     "examples",
     "docs/authoring.md",
