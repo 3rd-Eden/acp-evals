@@ -121,7 +121,8 @@ test('each harness records its storage strategy and compares only matching live 
   const { sessionEnv, sessionStrategy } = await import('./session/persistence.mjs');
   for (const [harness, strategy] of [
     ['codex', 'codex-ephemeral'], ['claude', 'claude-no-transcript'], ['opencode', 'opencode-memory'],
-    ['cursor', 'adapter-default'], ['custom', 'adapter-default'],
+    ['cursor', 'cursor-private-profile'], ['grok-build', 'grok-private-profile'],
+    ['copilot', 'copilot-private-profile'], ['custom', 'adapter-default'],
   ]) {
     assert.equal(sessionStrategy(harness, false), strategy);
     assert.deepEqual(sessionEnv(harness, true), {});

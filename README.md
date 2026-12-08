@@ -2,7 +2,7 @@
 
 Does a coding agent do better with your skill or `AGENTS.md`? Give it the same task with and without the instructions. `acp-evals` runs the model through the Agent Client Protocol (ACP), records its tool calls and final workspace, and grades each attempt. When both attempts pass, you can also compare the work they took.
 
-Live runs request temporary sessions on Codex, Claude Code, and OpenCode. Other adapters use their own storage settings. Each run keeps its eval recording. See the [harness settings](docs/reference.md).
+Live runs keep eval recordings and request temporary sessions on supported harnesses. The [harness settings](docs/reference.md) describe the storage used for each adapter and Gemini authentication mode.
 
 ## Replay a real result
 
