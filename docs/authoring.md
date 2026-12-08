@@ -65,6 +65,8 @@ Use `skillActivation(result, { skill: '.agents/skills/summarize' })` for a claim
 
 By default, selected trials must complete and their checks must pass. If a baseline failure is expected, set `gates.quality.allowFailure` to `['absent']`. A broken adapter or grader still fails the run. To test whether instructions save work when both arms succeed, use an efficiency gate such as `efficiency: { metric: 'tool_calls', maxDelta: 0 }` inside `gates`. A positive delta means the treatment used more. Missing usage stays unknown and cannot satisfy an efficiency gate.
 
+To check a context budget, use `efficiency: { metric: 'peak_context_used', maxDelta: 0 }` inside `gates`. The limit applies to the change in observed peak tokens for each passing pair. Use the same-mode report to compare two versions of a skill. [Report commands](reference.md#interpret-effort)
+
 ## Keep a replayable fixture
 
 Use a new `--out` directory for a fresh recording. Keep `suite.json` and each completed attempt’s `events.jsonl`, `prompt.txt`, `run.json`, `workspace/`, and `recording.json`. Preserve their bytes across checkouts. `recording.json` binds those files to the trial and records empty directories. Grades and reports can be regenerated. Review transcripts and files for private data before sharing them. [Snapshot provenance](../examples/snapshots/grok-4.7/provenance.json)

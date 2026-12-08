@@ -4,7 +4,7 @@ import { selectTrials } from './selection.mjs';
 import { join, relative, sep } from 'node:path';
 import { createConsola, LogLevels } from 'consola';
 import Table from 'cli-table3';
-import { compareArms, readTelemetry } from './evidence.mjs';
+import { compareArms, compareRevisions, readTelemetry } from './evidence.mjs';
 import { gatesSchema } from './schema.mjs';
 
 /** @typedef {import('zod').input<typeof import('./schema.mjs').filterSchema>} TrialFilter */
@@ -26,13 +26,16 @@ function evidencePath(root, result) {
   return relative(root, result).split(sep).join('/');
 }
 
+function telemetryAt(result, prices) {
+  return result && existsSync(result) ? readTelemetry(result, { prices }) : null;
+}
+
 function rowFor(root, cell, pairs, prices) {
   const attempt = cell.attempts?.at(-1) ?? null;
   const result = cell.result ?? attempt?.result ?? null;
-  const directory = result && existsSync(result);
   const grade = cell.selected !== false && attempt?.status === 'completed'
     ? readBoundGrade(result, attempt.recording_id, cell.grader_fingerprint) : null;
-  const telemetry = directory ? readTelemetry(result, { prices }) : null;
+  const telemetry = telemetryAt(result, prices);
   const status = cell.selected === false && (cell.status === 'planned' || cell.status == null) ? 'skipped' : cell.status;
   const assertions = grade?.assertions ?? [];
   const setupFailures = assertions.filter(assertion => assertion.outcome === 'setup');
@@ -59,6 +62,13 @@ function rowFor(root, cell, pairs, prices) {
     execution_error: status === 'failed' ? (attempt?.error || cell.error || 'execution failed') : null,
     diagnostics: assertions.filter(assertion => assertion.passed === false).map(assertion => assertion.diagnostic ?? assertion.error).filter(Boolean),
     evidence: evidencePath(root, result),
+    attempts: (cell.attempts ?? []).map(item => {
+      const observed = item === attempt ? telemetry : telemetryAt(item.result, prices);
+      return {
+        attempt: item.attempt, status: item.status, evidence: evidencePath(root, item.result),
+        peak_context_used: observed?.peak_context_used.value ?? null,
+      };
+    }),
     effort: {
       duration: { value: telemetry?.duration.value ?? null, unit: 's' },
       tool_calls: { value: telemetry?.tool_calls.value ?? null, unit: 'count' },
@@ -66,6 +76,7 @@ function rowFor(root, cell, pairs, prices) {
       input_tokens: { value: telemetry?.input_tokens.value ?? null, unit: 'tokens' },
       output_tokens: { value: telemetry?.output_tokens.value ?? null, unit: 'tokens' },
       cached_tokens: { value: telemetry?.cached_tokens.value ?? null, unit: 'tokens' },
+      peak_context_used: { value: telemetry?.peak_context_used.value ?? null, unit: 'tokens' },
       cost: {
         value: telemetry?.cost.value ?? null,
         currency: telemetry?.cost.currency ?? null,
@@ -74,6 +85,7 @@ function rowFor(root, cell, pairs, prices) {
       comparable,
       tool_call_delta: comparable ? pair.effort.tool_calls.delta : null,
       cost_delta: comparable ? pair.effort.cost.delta : null,
+      peak_context_delta: comparable ? pair.effort.peak_context_used.delta : null,
     },
   };
 }
@@ -113,7 +125,8 @@ export function evaluateGates(rows, pairs, gates = {}) {
     results.push({ id: 'quality', met: false, reason: 'incomplete' });
   }
   if (efficiency) {
-    const treatments = selected.filter(row => row.mode !== 'absent');
+    const pairedAbsent = pairs.some(pair => pair.mode === 'absent');
+    const treatments = selected.filter(row => pairedAbsent || row.mode !== 'absent');
     if (!treatments.length) results.push({ id: 'efficiency', met: false, reason: 'missing_metric', delta: null });
     const byId = new Map(pairs.map(pair => [`${pair.case_id}__${pair.configuration_id}__${pair.mode}__r${pair.repeat}`, pair]));
     for (const row of treatments) {
@@ -154,9 +167,9 @@ function countsOf(rows) {
  * denominators, treatment comparisons, and evaluated gates. Evidence paths are relative to the
  * result directory. Durations use seconds, input and context use tokens, and costs retain currency.
  * @param {string} resultRoot Directory containing `suite.json` and trial recordings.
- * @param {{filter?: TrialFilter|null, prices?: PriceTable, gates?: Gates|null}} [options] Optional
+ * @param {{filter?: TrialFilter|null, prices?: PriceTable, gates?: Gates|null, baseline?: string}} [options] Optional
  *   selection and price table. Gates default to the suite manifest, then `gates.json`, then `{}`.
- * @returns {{schema_version: 1, suite_id: string, run_id: string, suite_status: string, counts: ReturnType<typeof countsOf>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
+ * @returns {{schema_version: 1, suite_id: string, run_id: string, baseline_run_id?: string, suite_status: string, counts: ReturnType<typeof countsOf>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
  * @throws {Error} Results, bound grades, filters, or gate options are invalid, or the filter matches no selected trials.
  */
 export function buildReport(resultRoot, options = {}) {
@@ -164,13 +177,17 @@ export function buildReport(resultRoot, options = {}) {
   const all = manifest.cells ?? [];
   const selected = new Set(selectTrials(all.filter(cell => cell.selected !== false), options.filter));
   const cells = all.map(cell => ({ ...cell, selected: selected.has(cell) }));
-  const comparisons = compareArms({ result_root: manifest.result_root, cells: cells.filter(cell => cell.selected !== false) }, { prices: options.prices });
+  const baseline = options.baseline && readSuiteResults(options.baseline);
+  if (baseline && baseline.suite_id !== manifest.suite_id) throw new Error('baseline belongs to a different suite');
+  const comparisons = baseline ? compareRevisions(baseline, selected, options.prices)
+    : compareArms({ result_root: manifest.result_root, cells: [...selected] }, { prices: options.prices });
   const rows = cells.map(cell => rowFor(resultRoot, cell, comparisons.pairs, options.prices));
   const gates = evaluateGates(rows, comparisons.pairs, options.gates ?? manifest.gates ?? readJson(join(resultRoot, 'gates.json')) ?? {});
   return {
     schema_version: 1,
     suite_id: manifest.suite_id,
     run_id: manifest.run_id,
+    ...(baseline ? { baseline_run_id: baseline.run_id } : {}),
     suite_status: manifest.suite_status,
     counts: countsOf(rows),
     rows,
@@ -193,7 +210,7 @@ function effortText(row) {
  */
 export function renderTable(report) {
   const table = new Table({
-    head: ['case', 'harness', 'model', 'mode', 'passed', 'errors', 'effort'],
+    head: ['case', 'harness', 'model', 'mode', 'passed', 'errors', 'effort', 'peak tokens', 'Δ peak'],
     style: { compact: true },
   });
   for (const row of report.rows) {
@@ -205,6 +222,8 @@ export function renderTable(report) {
       `${row.passed}/${row.total}`,
       row.execution_error ?? '-',
       effortText(row),
+      row.effort.peak_context_used?.value ?? 'unknown',
+      row.effort.peak_context_delta ?? '—',
     ]);
   }
   const lines = [table.toString()];

@@ -16,6 +16,7 @@ export const COMPLETE_STOPS = new Set(['end_turn', 'max_tokens', 'max_turn_reque
  * @property {number} attempt
  * @property {string} execution_fingerprint
  * @property {string} replay_fingerprint
+ * @property {string} [comparison_fingerprint]
  *
  * @typedef {object} VerifiedRecording
  * @property {string} recordingId SHA-256 digest of the recording manifest.

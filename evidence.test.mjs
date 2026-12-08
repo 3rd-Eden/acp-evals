@@ -11,6 +11,7 @@ import { suite as recordedReceiptSuite } from './examples/snapshots/grok-4.7/rec
 import { buildReport, compareArms, exitStatus, gradeTrial, inspectGrade, planSuite, readTelemetry, readToolCalls, replaySuite, SetupError, skillActivation } from './index.mjs';
 import { evaluateGates } from './report.mjs';
 import { SUITE_WRITER_LOCK } from './results.mjs';
+import { gradeSuiteResults } from './suite.mjs';
 import { captureTrial } from './test-support/capture.mjs';
 
 const fragments = join(import.meta.dirname, 'test-support/protocol-fragments');
@@ -62,6 +63,19 @@ function cell({ caseId, model, mode, result, repeat = 1, attempts }) {
   };
 }
 
+test('grading a legacy recording recovers the revision comparison settings offline', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-legacy-context-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cpSync(receiptSnapshot, root, { recursive: true });
+  const filter = { modes: ['present'] };
+  const [planned] = planSuite(recordedReceiptSuite, { resultRoot: root, filter }).cells.filter(cell => cell.selected);
+  const { cells } = await gradeSuiteResults(recordedReceiptSuite, { resultRoot: root, filter });
+  const saved = cells.find(cell => cell.id === planned.id).attempts.at(-1);
+  assert.equal(saved.comparison_fingerprint, undefined);
+  assert.equal(saved.grade.comparison_fingerprint, planned.attempts[0].comparison_fingerprint);
+  assert.match(saved.grade.comparison_fingerprint, /^[0-9a-f]{64}$/);
+});
+
 test('recorded usage matches the hand-calculated totals', t => {
   const root = mkdtempSync(join(tmpdir(), 'acp-evals-usage-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -108,6 +122,7 @@ test('recorded usage matches the hand-calculated totals', t => {
   }
   assert.equal(zeros.cost.value, 0);
   assert.equal(zeros.context.used, 0);
+  assert.equal(zeros.peak_context_used.value, 0);
   assert.equal(zeros.context.size, 8000);
 
   const cumulative = readTelemetry(stage(root, 'cumulative', 'cumulative.jsonl'));
@@ -193,6 +208,22 @@ test('ACP prompt result usage is paired to its prompt request', t => {
   assert.equal(usage.output_tokens.value, 3);
   assert.equal(usage.cached_tokens.value, 4);
   assert.equal(usage.input_tokens.provenance.source, 'result.usage');
+});
+
+test('peak context keeps the largest occupancy observed before compaction', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'acp-evals-peak-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const save = snapshots => writeFileSync(join(dir, 'events.jsonl'), jsonl(snapshots.map(snapshot => ({
+    method: 'session/update', params: { update: { sessionUpdate: 'usage_update', ...snapshot } },
+  }))));
+  save([{ size: 8000, inputTokens: 14000 }]);
+  assert.equal(readTelemetry(dir).peak_context_used.value, null);
+  save([{ used: 4000 }, { used: 7200 }, { size: 8000 }, { used: 1900 }]);
+  const telemetry = readTelemetry(dir);
+  assert.equal(telemetry.context.used, 1900);
+  assert.equal(telemetry.peak_context_used.value, 7200);
+  assert.equal(telemetry.peak_context_used.unit, 'tokens');
+  assert.equal(telemetry.peak_context_used.provenance.aggregate, 'max');
 });
 
 test('skill activation follows tool reads and ignores the prompt and the artifact', async t => {
@@ -536,6 +567,7 @@ test('telemetry keeps provenance on the chosen counter and rejects nonfinite mea
   assert.equal(telemetry.output_tokens.value, null);
   assert.equal(telemetry.output_tokens.provenance.kind, 'incompatible');
   assert.equal(telemetry.context.used, null);
+  assert.equal(telemetry.peak_context_used.provenance.kind, 'incompatible');
   assert.equal(telemetry.cost.value, null);
 });
 
