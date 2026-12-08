@@ -55,6 +55,7 @@ const configurationSchema = z.strictObject({
   harness: nonBlank,
   model: nonBlank,
   agentCommand: nonBlank.nullish(),
+  persistCodexSession: z.boolean().optional(),
   acpx: nonBlank.nullish(),
   allowedTools: toolList.optional(),
   concurrency: positiveCount.nullish(),

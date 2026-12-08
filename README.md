@@ -41,4 +41,6 @@ npx acp-evals replay suite.mjs --recordings evals/receipt-v1
 
 Planning lists two trials without spending model credit. Recording starts two agent sessions, one without the policy and one with it. Each session can make multiple model requests. Review and commit the suite, its fixtures, and the recording directory together. Run `replay` in CI to apply current assertions to that evidence. Changing the task, instructions, or model requires a fresh recording.
 
+Live Codex trials through the official Codex ACP adapter are ephemeral by default. Keep the directory passed to `--out` for replay.
+
 [Write cases and assertions](docs/authoring.md) · [CLI and JavaScript API](docs/reference.md) · [What the recorded runs established](docs/verification/README.md)

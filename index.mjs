@@ -37,6 +37,7 @@ const TERM_GRACE_MS = 400;
  * @property {{ source: string, destination: string }} [instructions] Candidate file or skill directory and workspace-relative destination. Required outside absent mode.
  * @property {string} [acpx] Client executable override. Defaults to the bundled acpx client running under Node.
  * @property {string} [agentCommand] Custom adapter command passed to acpx.
+ * @property {boolean} [persistCodexSession] Keep the Codex chat for a live Codex trial. Defaults to false.
  * @property {string[]} [allowedTools] Unique tool names. Omit to use the harness default.
  * @property {number} [timeoutMs=330000] Positive transport deadline in milliseconds.
  * @property {AbortSignal} [signal] Cancels the transport and archives the attempted trial.
@@ -163,7 +164,9 @@ function validateOptions(options) {
     || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function')) {
     throw new Error('signal must be an AbortSignal');
   }
-  return { task, prompt, fixtures, instructions, mode, result: resolve(result), model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs, recordingContext: options.recordingContext };
+  const { persistCodexSession = false } = options;
+  if (typeof persistCodexSession !== 'boolean') throw new Error('persistCodexSession must be a boolean');
+  return { task, prompt, fixtures, instructions, mode, result: resolve(result), model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs, persistCodexSession, recordingContext: options.recordingContext };
 }
 
 // Resolve every input before creating the result directory or starting a process.
@@ -520,9 +523,17 @@ export async function runTrial(options) {
     return record;
   }
 
+  const env = { PWD: prepared.workspace, INIT_CWD: prepared.workspace };
+  if (prepared.harness === 'codex' && !prepared.persistCodexSession) {
+    const preload = new URL('./codex/adapter-env.cjs', import.meta.url).href;
+    Object.assign(env, {
+      ACP_EVALS_NODE_OPTIONS: process.env.NODE_OPTIONS,
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import=' + preload].filter(Boolean).join(' '),
+    });
+  }
   const child = execa(prepared.command, prepared.args, {
     cwd: prepared.workspace,
-    env: { PWD: prepared.workspace, INIT_CWD: prepared.workspace },
+    env,
     stdin: 'ignore',
     stdout: { file: prepared.eventsPath },
     stderr: { file: prepared.stderrPath },
