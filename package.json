@@ -3,7 +3,8 @@
   "version": "1.1.0",
   "type": "module",
   "bin": {
-    "acp-evals": "./cli.mjs"
+    "acp-evals": "./cli.mjs",
+    "acpx-session": "./session/exec.mjs"
   },
   "exports": {
     ".": "./index.mjs",
@@ -20,6 +21,8 @@
     "evidence.mjs",
     "report.mjs",
     "cli.mjs",
+    "codex",
+    "session",
     "README.md",
     "examples",
     "docs/authoring.md",
@@ -39,7 +42,7 @@
   "scripts": {
     "test": "node --test test/recorded-behavior.test.mjs",
     "eval": "node cli.mjs record examples/instructions.eval.mjs",
-    "test:framework": "node --test cli.test.mjs evidence.test.mjs index.test.mjs release.test.mjs suite.test.mjs test/format.test.mjs",
+    "test:framework": "node --test cli.test.mjs codex-session.test.mjs evidence.test.mjs index.test.mjs release.test.mjs suite.test.mjs test/format.test.mjs",
     "check:types": "tsc -p tsconfig.json"
   },
   "description": "Run and replay Agent Client Protocol evaluations for coding agents, skills, and repository instructions.",

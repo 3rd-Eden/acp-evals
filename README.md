@@ -2,6 +2,8 @@
 
 Does a coding agent do better with your skill or `AGENTS.md`? Give it the same task with and without the instructions. `acp-evals` runs the model through the Agent Client Protocol (ACP), records its tool calls and final workspace, and grades each attempt. When both attempts pass, you can also compare the work they took.
 
+Live runs request temporary sessions on Codex, Claude Code, and OpenCode. Other adapters use their own storage settings. Each run keeps its eval recording. See the [harness settings](docs/reference.md).
+
 ## Replay a real result
 
 From the package checkout, using Node.js 22.13 or later, run the bundled skill comparison.
@@ -40,5 +42,7 @@ npx acp-evals replay suite.mjs --recordings evals/receipt-v1
 ```
 
 Planning lists two trials without spending model credit. Recording starts two agent sessions, one without the policy and one with it. Each session can make multiple model requests. Review and commit the suite, its fixtures, and the recording directory together. Run `replay` in CI to apply current assertions to that evidence. Changing the task, instructions, or model requires a fresh recording.
+
+Live Codex trials through the official Codex ACP adapter are ephemeral by default. Keep the directory passed to `--out` for replay.
 
 [Write cases and assertions](docs/authoring.md) · [CLI and JavaScript API](docs/reference.md) · [What the recorded runs established](docs/verification/README.md)

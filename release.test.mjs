@@ -26,6 +26,9 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     assert.equal(archive.filename, `acp-evals-${version}.tgz`);
     const names = archive.files.map(file => file.path ?? file.name);
     assert.ok(names.includes('package/cli.mjs') || names.includes('cli.mjs'));
+    for (const file of ['adapter-env.cjs', 'app-server.mjs', 'app-server.cmd']) {
+      assert.ok(names.some(name => name.endsWith('codex/' + file)), `missing Codex helper: ${file}`);
+    }
     assert.equal(names.some(name => name.includes('node_modules') || name.includes('.env') || name.split('/').includes('test-support')), false);
     const tarball = join(root, archive.filename);
 
