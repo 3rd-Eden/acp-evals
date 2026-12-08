@@ -67,7 +67,7 @@ export const gatesSchema = z.strictObject({
     allowFailure: z.array(mode).nullish(),
   }).nullish(),
   efficiency: z.strictObject({
-    metric: z.enum(['tool_calls', 'cost', 'duration', 'model_calls']),
+    metric: z.enum(['tool_calls', 'cost', 'duration', 'model_calls', 'peak_context_used']),
     maxDelta: z.number(),
   }).nullish(),
 });

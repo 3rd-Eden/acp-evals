@@ -32,6 +32,7 @@
       "execution_error": null,
       "diagnostics": [],
       "evidence": "run-example/measured__local__absent__r1/attempt-1",
+      "attempts": [{ "attempt": 1, "status": "completed", "evidence": "run-example/measured__local__absent__r1/attempt-1", "peak_context_used": 0 }],
       "effort": {
         "duration": { "value": 1.5, "unit": "s" },
         "tool_calls": { "value": 0, "unit": "count" },
@@ -39,10 +40,12 @@
         "input_tokens": { "value": 0, "unit": "tokens" },
         "output_tokens": { "value": 0, "unit": "tokens" },
         "cached_tokens": { "value": 0, "unit": "tokens" },
+        "peak_context_used": { "value": 0, "unit": "tokens" },
         "cost": { "value": 0, "currency": "USD", "unit": "USD" },
         "comparable": false,
         "tool_call_delta": null,
-        "cost_delta": null
+        "cost_delta": null,
+        "peak_context_delta": null
       }
     },
     {
@@ -63,6 +66,7 @@
       "execution_error": null,
       "diagnostics": ["Output did not match the expected text"],
       "evidence": "run-example/unmetered__local__absent__r1/attempt-1",
+      "attempts": [{ "attempt": 1, "status": "completed", "evidence": "run-example/unmetered__local__absent__r1/attempt-1", "peak_context_used": null }],
       "effort": {
         "duration": { "value": null, "unit": "s" },
         "tool_calls": { "value": null, "unit": "count" },
@@ -70,10 +74,12 @@
         "input_tokens": { "value": null, "unit": "tokens" },
         "output_tokens": { "value": null, "unit": "tokens" },
         "cached_tokens": { "value": null, "unit": "tokens" },
+        "peak_context_used": { "value": null, "unit": "tokens" },
         "cost": { "value": null, "currency": null, "unit": null },
         "comparable": false,
         "tool_call_delta": null,
-        "cost_delta": null
+        "cost_delta": null,
+        "peak_context_delta": null
       }
     }
   ],

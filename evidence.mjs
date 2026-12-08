@@ -21,6 +21,7 @@ const TOKEN_FIELDS = ['inputTokens', 'outputTokens', 'cachedTokens', 'modelCalls
  * @property {Metric} input_tokens Reported input tokens.
  * @property {Metric} output_tokens Reported output tokens.
  * @property {Metric} cached_tokens Reported cached read tokens.
+ * @property {Metric} peak_context_used Largest observed context occupancy in tokens.
  * @property {{used: number|null, size: number|null, unit: 'tokens', provenance: Provenance}} context Latest reported token occupancy and limit.
  * @property {Cost} cost Reported or estimated cost, or separate entries for multiple reported currencies.
  */
@@ -210,6 +211,19 @@ function contextSnapshot(updates) {
   return { used, size, provenance: { kind: 'reported', source: 'usage_update', aggregate: 'snapshot' } };
 }
 
+function peakContextUsed(updates) {
+  let peak = null;
+  for (const { used } of updates) {
+    if (used == null) continue;
+    if (!Number.isSafeInteger(used) || used < 0) {
+      return metric(null, 'tokens', { kind: 'incompatible', source: 'usage_update', field: 'used', aggregate: 'max' });
+    }
+    peak = peak === null ? used : Math.max(peak, used);
+  }
+  return metric(peak, 'tokens', peak === null ? unavailable('usage_update', 'used')
+    : { kind: 'reported', source: 'usage_update', field: 'used', aggregate: 'max' });
+}
+
 /** @returns {Omit<Cost, 'unit'>|null} */
 function reportedCost(updates) {
   const finalByCurrency = new Map();
@@ -298,6 +312,7 @@ export function readTelemetry(result, options = {}) {
     output_tokens: metric(fields.outputTokens.value, 'tokens', tokenProvenance('outputTokens', fields.outputTokens)),
     cached_tokens: metric(fields.cachedTokens.value, 'tokens', tokenProvenance('cachedTokens', fields.cachedTokens)),
     context: { used: context.used, size: context.size, unit: 'tokens', provenance: context.provenance },
+    peak_context_used: peakContextUsed(updates),
     cost: { value: cost.value, currency: cost.currency, unit: cost.currency, entries: cost.entries, provenance: cost.provenance },
   };
 }
@@ -429,7 +444,7 @@ function pairOf(baseline, treatment, prices) {
   };
   return {
     ...identity(treatment, { observation: true, comparable }),
-    baseline: { mode: 'absent', ...passCounts(baselineGrade) },
+    baseline: { mode: baseline.mode, ...passCounts(baselineGrade) },
     treatment: { mode: treatment.mode, ...passCounts(treatmentGrade) },
     regressions,
     improvements,
@@ -443,6 +458,7 @@ function pairOf(baseline, treatment, prices) {
       output_tokens: numberField(value('output_tokens').baseline, value('output_tokens').treatment, comparable),
       cached_tokens: numberField(value('cached_tokens').baseline, value('cached_tokens').treatment, comparable),
       context_used: numberField(baselineTelemetry?.context.used ?? null, treatmentTelemetry?.context.used ?? null, comparable),
+      peak_context_used: numberField(baselineTelemetry?.peak_context_used.value, treatmentTelemetry?.peak_context_used.value, comparable),
       cost: {
         ...numberField(cost.baseline, cost.treatment, comparable && cost.currency != null),
         currency: cost.currency,
@@ -511,6 +527,42 @@ export function compareArms(manifest, options = {}) {
     }
     for (const treatment of treatments) pairs.push(pairOf(absent, treatment, options.prices));
   }
+  return comparisonSummary(pairs, unmatched);
+}
+
+function comparisonSettings(cell) {
+  const attempt = cell.attempts.at(-1);
+  if (attempt?.comparison_fingerprint) return attempt.comparison_fingerprint;
+  if (attempt?.status !== 'completed') return null;
+  return readBoundGrade(attempt.result, attempt.recording_id, cell.grader_fingerprint)?.comparison_fingerprint;
+}
+
+/**
+ * Compare the same selected trials from two verified suite manifests.
+ * @param {import('./suite.mjs').SuiteManifest} baseline Earlier revision.
+ * @param {Iterable<import('./suite.mjs').SuiteCell>} cells Selected cells from the revised run.
+ * @param {PriceTable} [prices] Rates for unreported costs.
+ */
+export function compareRevisions(baseline, cells, prices) {
+  const previous = new Map(baseline.cells.filter(cell => cell.selected).map(cell => [cell.id, cell]));
+  const pairs = [];
+  for (const cell of cells) {
+    const original = previous.get(cell.id);
+    if (!original) throw new Error(`no baseline recording for ${cell.id}`);
+    if (cell.execution_fingerprint !== original.execution_fingerprint) {
+      const settings = comparisonSettings(cell);
+      if (!settings || settings !== comparisonSettings(original)) {
+        throw new Error(`cannot verify matching trial settings for ${cell.id}. For older recordings, grade each revision with its original suite inputs.`);
+      }
+    }
+    if (cell.grader_fingerprint !== original.grader_fingerprint) throw new Error(`different graders for ${cell.id}`);
+    pairs.push(pairOf(original, cell, prices));
+  }
+  return comparisonSummary(pairs, []);
+}
+
+/** @returns {ReturnType<typeof compareArms>} */
+function comparisonSummary(pairs, unmatched) {
   const byModel = new Map();
   for (const pair of pairs) {
     const bucket = byModel.get(pair.model) ?? { pairs: 0 };

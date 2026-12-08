@@ -11,6 +11,7 @@ Run `npx acp-evals <command> --help` for accepted flags. A suite path names a tr
 | `replay suite.mjs --recordings dir` | No | Verifies the source, grades a disposable copy, and prints the report. Use this in CI. |
 | `grade suite.mjs --results dir` | No | Updates the grades and report **in place**. |
 | `report dir --format json` | No | Reads saved grades and emits a report on stdout. |
+| `report revised --baseline current` | No | Compares the same cases and activation modes across two instruction revisions. |
 
 Select trials with `--case`, `--configuration`, `--harness`, `--model`, `--mode`, or `--repeat`. Repeat a flag to select multiple values. Different flags narrow the selection together. When capturing a subset, pass the same selection to replay.
 
@@ -32,7 +33,7 @@ Import these names from `acp-evals`. Paths named `result` refer to **one trial a
 | `planSuite(suite, { resultRoot, filter })` | Validated trial matrix without an adapter launch. |
 | `await runSuite(suite, { resultRoot, concurrency, signal, observer })` | Persisted suite manifest and attempt outcomes. `harnessConcurrency` can cap concurrency per harness. |
 | `await replaySuite(suite, { recordings, filter, prices })` | Report from applying the current checks to a copy of the saved suite. |
-| `buildReport(resultRoot, { filter, prices, gates })` | Structured counts, rows, comparisons, gate decisions, and observer errors for saved grades. |
+| `buildReport(resultRoot, { filter, prices, gates, baseline })` | Structured counts, rows, comparisons, gate decisions, and observer errors for saved grades. Set `baseline` to an earlier result directory to compare the same activation mode. |
 | `await runTrial(options)` | One attempt’s run metadata. Supply `task`, `prompt`, `mode`, `model`, `harness`, and a fresh `result` path. Inspect `terminal_status` and `process_exit` before grading. |
 | `await gradeTrial(result, checks, { revision })` | Grade bound to the verified recording, also written to `grade.json`. |
 | `inspectGrade(result, checks, { revision })` | Saved grade with a `stale` flag. |
@@ -54,6 +55,12 @@ Each configuration needs `id`, `harness`, and `model`. Optional fields include `
 The JSON report lists the outcome and relative evidence path for each trial, then the paired comparisons and gate decisions. [Example report](../examples/report.example.json)
 
 Tool observations and provider usage have different coverage. An absent token count or bill is `null`. A reported zero remains `0`. Effort deltas use treatment minus baseline for comparable passing arms. `treatment_cost_per_success` includes spending on failed attempts. A single pair gives one observation.
+
+`readTelemetry(result).peak_context_used.value` is the maximum reported `usage_update.used` for that attempt, in tokens. The adapter can miss a peak between updates. The final snapshot stays in `context.used`. Compaction can make the final reading smaller. Each report row includes the latest peak under `effort.peak_context_used` and the peak for each attempt under `attempts`. A missing reading is `null`.
+
+Run `acp-evals report revised/ --baseline current/ --mode explicit` to compare two saved skill revisions. Record each revision in its own directory with the same suite, cases, repeats, fixtures, grader, and harness settings. The report pairs each selected revised trial with its original trial in the same mode. Read `comparisons.pairs[].effort.peak_context_used.delta` for the difference in tokens. A negative value means the revised run used less context at its observed peak. A failed trial or a missing reading gives a null delta.
+
+Old recordings report peaks from their saved events. To pair different revisions recorded with an older runner, run `acp-evals grade suite.mjs --results dir` on each directory with its original instructions, fixtures, settings, and ACP client version. Use the same graders and filters for both. This offline step verifies the original execution fingerprint and adds the shared settings fingerprint to the bound grade.
 
 To estimate cost from saved usage, pass `--prices rates.json` to `report` or `replay`. The following is an illustrative rate card. Replace the model key, rates, source, and date with those for your evaluation. A reported provider amount takes precedence. Mixed currencies remain separate entries.
 

@@ -5,10 +5,59 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createConsoleReporter, evaluateGates, exitStatus, renderTable } from './report.mjs';
+import { runSuite } from './suite.mjs';
 
 const checkout = import.meta.dirname;
 const suites = join(checkout, 'test-support/suites');
 const CLEAR = ['ACP_EVAL_MODE', 'ACP_EVAL_BARRIER', 'ACP_EVAL_BARRIER_COUNT', 'ACP_EVAL_HOLD', 'ACP_EVAL_RELEASE', 'ACP_EVAL_PIDS', 'ACP_EVAL_LAUNCH_LOG'];
+
+test('report compares peak context for two instruction revisions with matching inputs', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-context-revisions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const instructions = join(root, 'policy.md');
+  const fixture = join(root, 'input.txt');
+  const scenario = join(root, 'scenario.json');
+  const agentCommand = [process.execPath, join(checkout, 'test-support/local-agent.mjs'), '--scenario=' + scenario].map(JSON.stringify).join(' ');
+  const suite = {
+    id: 'context', configurations: [{ id: 'local', harness: 'fixture', model: 'fixture', agentCommand }],
+    cases: [{ id: 'lookup', prompt: 'Read input.txt and save the answer.', modes: ['present'],
+      instructions: { source: instructions, destination: 'AGENTS.md' }, fixtures: { 'input.txt': fixture },
+      checks: { answer: ({ workspace }) => assert.equal(readFileSync(join(workspace, 'answer'), 'utf8'), '42') },
+    }],
+    gates: { efficiency: { metric: 'peak_context_used', maxDelta: -1 } },
+  };
+  async function record(name, peak) {
+    writeFileSync(instructions, name);
+    writeFileSync(scenario, JSON.stringify({
+      files: { answer: '42' },
+      updates: [peak, 19].map(used => ({ sessionUpdate: 'usage_update', used, size: 8000 })),
+    }));
+    const resultRoot = join(root, name);
+    await runSuite(suite, { resultRoot });
+    return resultRoot;
+  }
+  writeFileSync(fixture, '42');
+  const current = await record('current', 7000);
+  const revised = await record('revised', 4500);
+  const report = (path, baseline) => run(process.execPath, [join(checkout, 'cli.mjs'), 'report', path, '--baseline', baseline, '--format', 'json']);
+  const result = report(revised, current);
+  assert.equal(result.status, 0, result.stderr);
+  const { rows, comparisons, gates } = JSON.parse(result.stdout);
+  const [pair] = comparisons.pairs;
+  assert.equal(pair.baseline.mode, 'present');
+  assert.equal(pair.treatment.mode, 'present');
+  assert.deepEqual(pair.effort.context_used, { baseline: 19, treatment: 19, delta: 0 });
+  assert.deepEqual(pair.effort.peak_context_used, { baseline: 7000, treatment: 4500, delta: -2500 });
+  assert.equal(rows[0].attempts[0].peak_context_used, 4500);
+  assert.equal(rows[0].effort.peak_context_used.value, 4500);
+  assert.equal(gates.met, true);
+  assert.equal(report(current, revised).status, 1);
+  writeFileSync(fixture, 'changed input');
+  const changed = await record('changed', 1000);
+  const mismatch = report(changed, current);
+  assert.equal(mismatch.status, 2);
+  assert.match(mismatch.stderr, /matching trial settings/);
+});
 
 function childEnv(extra = {}) {
   const env = { ...process.env };

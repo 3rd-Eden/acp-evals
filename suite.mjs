@@ -25,6 +25,7 @@ import { isDeepStrictEqual } from 'node:util';
  * @property {string} result Absolute attempt directory.
  * @property {string} execution_fingerprint
  * @property {string} replay_fingerprint
+ * @property {string} [comparison_fingerprint] Same trial settings across instruction revisions.
  * @property {string | null} terminal_status ACP run outcome, when available.
  * @property {string | null} error
  * @property {string | null} [recording_id] Seal ID for a saved recording.
@@ -225,6 +226,10 @@ function expand(suite) {
             checks: item.checks,
             execution_fingerprint: fingerprint(execution),
             replay_fingerprint: fingerprint({ ...execution, client_version: null }),
+            comparison_fingerprint: fingerprint({
+              ...execution,
+              instructions: instructions && { kind: instructions.kind, destination: instructions.destination },
+            }),
             grader_fingerprint: grader,
             grader_revision: suite.graderRevision,
             attempts: [],
@@ -259,6 +264,7 @@ function makeAttempt(resultRoot, runId, cell, attempt) {
     result: attemptPath(resultRoot, runId, cell, attempt),
     execution_fingerprint: cell.execution_fingerprint,
     replay_fingerprint: cell.replay_fingerprint,
+    comparison_fingerprint: cell.comparison_fingerprint,
     terminal_status: null,
     error: null,
     grade: null,
@@ -312,6 +318,7 @@ function reconcile(cell, suiteInterrupted, resultRoot, runId, suiteId) {
   if (current.status === 'planned') {
     current.execution_fingerprint = cell.execution_fingerprint;
     current.replay_fingerprint = cell.replay_fingerprint;
+    current.comparison_fingerprint = cell.comparison_fingerprint;
   }
 }
 
@@ -467,6 +474,7 @@ function restoreAttempts(cell, prior) {
     result: attempt.result,
     execution_fingerprint: attempt.execution_fingerprint,
     replay_fingerprint: attempt.replay_fingerprint,
+    comparison_fingerprint: attempt.comparison_fingerprint,
     terminal_status: attempt.terminal_status ?? null,
     error: attempt.error ?? null,
     grade: attempt.grade ?? null,
@@ -496,14 +504,22 @@ function trialEvent(cell, phase, extra = {}) {
   };
 }
 
+async function gradeAttempt(attempt, planned) {
+  const { gradeTrial } = await import('./index.mjs');
+  const recoverSettings = !attempt.comparison_fingerprint && attempt.execution_fingerprint === planned.execution_fingerprint;
+  return gradeTrial(attempt.result, planned.checks, {
+    revision: planned.grader_revision,
+    comparisonFingerprint: recoverSettings ? planned.comparison_fingerprint : undefined,
+  });
+}
+
 async function gradeCompleted(manifest, cell, observer) {
   const current = latest(cell);
   if (current.status !== 'completed') {
     emit(manifest, observer, trialEvent(cell, 'reused'));
     return;
   }
-  const { gradeTrial } = await import('./index.mjs');
-  current.grade = await gradeTrial(current.result, cell.checks, { revision: cell.grader_revision });
+  current.grade = await gradeAttempt(current, cell);
   emit(manifest, observer, trialEvent(cell, 'reused'));
 }
 
@@ -512,7 +528,7 @@ async function runCell(manifest, cell, options) {
   current.status = 'running';
   writeManifest(manifest);
   emit(manifest, options.observer, trialEvent(cell, 'started', { status: 'running' }));
-  const { runTrial, gradeTrial } = await import('./index.mjs');
+  const { runTrial } = await import('./index.mjs');
   try {
     const instructions = cell.mode === 'absent' || cell.kind === 'agent' ? undefined : { source: cell.source, destination: cell.destination };
     const record = await runTrial({
@@ -537,7 +553,7 @@ async function runCell(manifest, cell, options) {
     current.status = classify(record, options.signal?.aborted);
     if (current.status === 'completed') {
       current.recording_id = verifyAttempt(manifest, cell, current);
-      current.grade = await gradeTrial(current.result, cell.checks, { revision: cell.grader_revision });
+      current.grade = await gradeAttempt(current, cell);
     }
   } catch (error) {
     current.status = 'failed';
@@ -676,12 +692,11 @@ async function gradePlannedSuite({ validated, selected }, resolved) {
     const current = cell.attempts.at(-1);
     if (current.status === 'completed') readBoundGrade(current.result, current.recording_id);
   }
-  const { gradeTrial } = await import('./index.mjs');
   for (const planned of selected) {
     const cell = saved.get(planned.id);
     const current = cell.attempts.at(-1);
     if (current.status !== 'completed') continue;
-    current.grade = await gradeTrial(current.result, planned.checks, { revision: planned.grader_revision });
+    current.grade = await gradeAttempt(current, planned);
     cell.grader_revision = planned.grader_revision;
     cell.grader_fingerprint = planned.grader_fingerprint;
   }

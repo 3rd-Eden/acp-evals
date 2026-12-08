@@ -137,7 +137,7 @@ async function grade(suitePath, options) {
 }
 
 function report(directory, options) {
-  const result = buildReport(resolve(directory), { filter: trialFilter(options), prices: readPrices(options.prices) });
+  const result = buildReport(resolve(directory), { filter: trialFilter(options), prices: readPrices(options.prices), baseline: options.baseline });
   return present(result, process.stdout, options.format);
 }
 
@@ -179,6 +179,7 @@ configuration or incomplete infrastructure, and 130 after SIGINT.`)
       return present(report, process.stdout, options.format);
     }));
   addFilters(program.command('report').addArgument(new Argument('<dir>', 'Saved result directory').argParser(pathValue)).description('Report on saved trials'))
+    .option('--baseline <dir>', 'Compare with the same trials from an earlier instruction revision', pathValue)
     .addOption(new Option('--format <format>', 'Output format').choices(['json', 'text']).default('text'))
     .option('--prices <file>', 'Model token prices for estimated costs', pathValue)
     .action(action(report));

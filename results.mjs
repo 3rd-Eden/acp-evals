@@ -33,6 +33,7 @@ export function recordingContext(manifest, cell, attempt) {
     attempt: attempt.attempt,
     execution_fingerprint: attempt.execution_fingerprint,
     replay_fingerprint: attempt.replay_fingerprint,
+    ...(attempt.comparison_fingerprint === undefined ? {} : { comparison_fingerprint: attempt.comparison_fingerprint }),
   };
 }
 

@@ -86,6 +86,7 @@ const TERM_GRACE_MS = 400;
  * @typedef {object} GradeOptions
  * @property {string | null} [revision] Caller revision for changes to check inputs outside function source.
  * @property {RecordingContext} [recordingContext] Require a matching suite attempt.
+ * @property {string} [comparisonFingerprint] Verified settings for a recording made before revision comparisons.
  *
  * @typedef {object} GradeAssertion
  * @property {string} name
@@ -97,6 +98,7 @@ const TERM_GRACE_MS = 400;
  * @property {string} grader_revision
  *
  * @typedef {object} TrialGrade
+ * @property {string} [comparison_fingerprint] Settings recovered by grading the original suite inputs.
  * @property {1} schema_version
  * @property {string} recording_id
  * @property {string} grader_revision
@@ -654,6 +656,7 @@ export async function gradeTrial(result, checks, options = {}) {
     schema_version: 1,
     recording_id: recordingId,
     grader_revision: revision,
+    ...(options.comparisonFingerprint ? { comparison_fingerprint: options.comparisonFingerprint } : {}),
     passed: assertions.every(assertion => assertion.outcome === 'passed'),
     assertions,
   };
