@@ -1,23 +1,87 @@
 import { isCustomRateCard } from 'agent-models/rates';
 import { z } from 'zod';
+import { resolve } from 'node:path';
 
 export const pricesSchema = z.custom(isCustomRateCard, 'expected a custom model rate card');
 
 const toolName = z.string().min(1).refine(name => name.trim() === name && !name.includes(','));
 const toolList = z.array(toolName).refine(names => new Set(names).size === names.length);
 
-export function validateAllowedTools(tools, label = 'allowedTools') {
-  if (tools !== undefined && !toolList.safeParse(tools).success) {
-    throw new Error(`${label} must be a list of unique non-empty tool names without commas`);
-  }
-}
-
 const nonBlank = z.string().refine(value => value.trim().length > 0, 'expected a non-blank string');
-const safeId = z.string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'expected a safe directory name')
+const resultPath = nonBlank.transform(path => resolve(path));
+export const safeSegment = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const segment = z.string().regex(safeSegment, 'expected a safe directory name');
+const safeId = segment.max(64, 'expected a safe directory name')
   .refine(id => !id.includes('__') && !id.includes('..'), 'expected a safe directory name');
 const positiveCount = z.int().min(1).max(10_000);
-const mode = z.enum(['absent', 'present', 'explicit', 'discovery']);
+export const mode = z.enum(['absent', 'present', 'explicit', 'discovery'], { error: 'unknown trial mode' });
+export const countArgument = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(positiveCount);
+
+const harnessOptions = {
+  harness: nonBlank,
+  model: nonBlank,
+  agentCommand: nonBlank.nullish(),
+  acpx: nonBlank.nullish(),
+  allowedTools: toolList.optional(),
+  persistSession: z.boolean({ error: 'persistSession must be a boolean' }).optional(),
+  persistCodexSession: z.boolean({ error: 'persistCodexSession must be a boolean' }).optional(),
+};
+
+const instructions = z.strictObject({
+  source: nonBlank,
+  destination: nonBlank,
+  kind: z.enum(['agents-md', 'skill']).nullish(),
+});
+const fixtures = z.record(nonBlank, nonBlank);
+const maxTimeout = 2 ** 31 - 1;
+
+/** Direct trials allow fractional milliseconds and signals from another realm. */
+export const trialSchema = z.object({
+  ...harnessOptions,
+  task: nonBlank,
+  prompt: nonBlank,
+  result: resultPath,
+  mode,
+  fixtures: fixtures.default({}),
+  instructions: instructions.loose().nullish(),
+  timeoutMs: z.number().positive().max(maxTimeout).optional(),
+  signal: z.custom(signal => typeof signal === 'object' && signal !== null
+    && 'aborted' in signal && typeof signal.aborted === 'boolean'
+    && 'addEventListener' in signal && typeof signal.addEventListener === 'function'
+    && 'removeEventListener' in signal && typeof signal.removeEventListener === 'function',
+    'signal must be an AbortSignal').optional(),
+  recordingContext: z.unknown().optional(),
+  evidenceRoot: z.string().optional(),
+}).refine(value => value.mode === 'absent' || value.instructions, 'missing instructions');
+
+// A saved suite can predate today's limits on new case IDs and repeat counts.
+const savedId = segment.refine(id => !id.includes('__'));
+export const savedSuiteSchema = z.object({
+  schema_version: z.literal(1), result_root: z.literal('.'), run_id: segment, cells: z.array(z.unknown()).min(1),
+});
+export const savedCellSchema = z.object({
+  case_id: savedId, configuration_id: savedId, harness: z.string(), model: z.string(),
+  mode, repeat: z.int().positive(), selected: z.boolean(), attempts: z.array(z.unknown()).min(1),
+  base_prompt: z.string(), prompt: z.string(),
+}).refine(cell => cell.mode === 'explicit'
+  ? cell.prompt.startsWith('Use the skill at ') && cell.prompt.endsWith(` ${cell.base_prompt}`)
+  : cell.prompt === cell.base_prompt);
+export const savedAttemptSchema = z.object({
+  status: z.enum(['planned', 'running', 'interrupted', 'completed', 'failed', 'cancelled']),
+  recording_id: z.string().nullish(),
+}).refine(attempt => attempt.status !== 'completed' || attempt.recording_id != null);
+
+const assertion = z.object({
+  id: z.string(), name: z.string(), grader_revision: z.string(),
+  outcome: z.enum(['passed', 'failed', 'setup']), passed: z.boolean(), diagnostic: z.string().nullable(),
+}).refine(a => a.id === a.name && a.passed === (a.outcome === 'passed') && a.passed === (a.diagnostic === null));
+
+export const gradeSchema = z.object({
+  schema_version: z.literal(1), grader_revision: z.string(), passed: z.boolean(),
+  assertions: z.array(assertion).min(1),
+}).refine(grade => grade.assertions.every(a => a.grader_revision === grade.grader_revision)
+  && new Set(grade.assertions.map(a => a.id)).size === grade.assertions.length
+  && grade.passed === grade.assertions.every(a => a.passed));
 
 /**
  * @typedef {object} CheckContext
@@ -38,12 +102,8 @@ export const checksSchema = z.record(nonBlank, check)
 const caseSchema = z.strictObject({
   id: safeId,
   prompt: nonBlank,
-  fixtures: z.record(nonBlank, nonBlank).nullish(),
-  instructions: z.strictObject({
-    source: nonBlank,
-    destination: nonBlank,
-    kind: z.enum(['agents-md', 'skill']).nullish(),
-  }).nullish(),
+  fixtures: fixtures.nullish(),
+  instructions: instructions.nullish(),
   checks: checksSchema,
   modes: z.array(mode).min(1)
     .refine(modes => new Set(modes).size === modes.length, 'duplicate mode').nullish(),
@@ -51,28 +111,32 @@ const caseSchema = z.strictObject({
 });
 
 const configurationSchema = z.strictObject({
+  ...harnessOptions,
   id: safeId,
-  harness: nonBlank,
-  model: nonBlank,
-  agentCommand: nonBlank.nullish(),
-  persistSession: z.boolean().optional(),
-  persistCodexSession: z.boolean().optional(),
-  acpx: nonBlank.nullish(),
-  allowedTools: toolList.optional(),
   concurrency: positiveCount.nullish(),
-  timeoutMs: z.int().min(1).max(2 ** 31 - 1).nullish().transform(value => value ?? null),
+  timeoutMs: z.int().min(1).max(maxTimeout).nullish().transform(value => value ?? null),
 });
 
 export const gatesSchema = z.strictObject({
   quality: z.strictObject({
-    pass: z.array(mode).nullish(),
+    pass: z.array(mode).min(1, 'quality.pass must list at least one mode').nullish(),
     allowFailure: z.array(mode).nullish(),
-  }).nullish(),
+    requireAllModes: z.boolean().optional(),
+  }).refine(quality => !quality.requireAllModes || quality.pass != null, 'requireAllModes requires quality.pass').nullish(),
   efficiency: z.strictObject({
     metric: z.enum(['tool_calls', 'cost', 'duration', 'model_calls', 'peak_context_used']),
     maxDelta: z.number(),
   }).nullish(),
 });
+
+/** Check required modes against the complete trial matrix before applying any selection. */
+export function validateQualityModes(quality, rows) {
+  if (!quality?.pass) return;
+  const available = new Set(rows.map(row => row.mode));
+  for (const required of quality.pass) {
+    if (!available.has(required)) throw new Error(`gates.quality.pass requires mode ${required}, which the suite does not produce`);
+  }
+}
 
 /**
  * @template {import('zod').ZodType<{ id: string }>} Schema
@@ -122,7 +186,7 @@ export const filterSchema = z.strictObject({
 const observer = z.custom(value => typeof value === 'function', 'expected an observer function');
 
 export const suiteOptionsSchema = z.strictObject({
-  resultRoot: nonBlank,
+  resultRoot: resultPath,
   concurrency: positiveCount.nullish().transform(value => value ?? 1),
   signal: z.instanceof(AbortSignal).nullish().transform(value => value ?? undefined),
   harnessConcurrency: z.record(nonBlank, positiveCount).nullish(),

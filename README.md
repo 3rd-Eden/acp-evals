@@ -14,11 +14,15 @@ node cli.mjs replay examples/snapshots/grok-4.7/skill.eval.mjs \
   --recordings examples/snapshots/grok-4.7/skill
 ```
 
-Both Grok 4.7 runs computed the correct total. The baseline wrote `Total: 42`. In the discovery run, Grok read the staged `SKILL.md` and wrote the required `total 42`. The table shows **1/2** checks passing for the baseline and **2/2** for discovery. The suite allows the baseline failure, so this replay exits `0`. It uses the saved model turns and needs no credentials. [Recorded suite](examples/snapshots/grok-4.7/skill.eval.mjs)
+Both Grok 4.7 runs preserved the input and wrote the correct component counts and total. ACP recorded an edit to `summary.txt` in each run. The baseline passed **4/5** checks. Only the format failed with `Total: 42`. In discovery, Grok read the staged `SKILL.md` and wrote `total 42`, passing **5/5**. The [recorded suite](examples/snapshots/grok-4.7/skill.eval.mjs) allows the baseline failure, so replay exits `0`. It needs no credentials.
+
+The [combined suite](examples/instructions.eval.mjs) now plans six trials. The new trial asks for CSV headers with the skill available. The [original five trials](docs/verification/README.md) used the earlier checks. The archive contains four of those trials.
+
+The report shows that **1/2 graded trials passed all checks**. The gate permits the baseline failure. [Review the evidence and turn a failure into a regression test](docs/error-analysis.md).
 
 ## Record your own comparison
 
-This package is unpublished. Run `npm pack` in this checkout, then install the tarball in your project with `npm install --save-dev /path/to/acp-evals-0.0.0.tgz`. The harness is the program that runs the model and exposes its tools over ACP.
+To test this version before publication, run `npm pack` in this checkout. Install the package in your project with `npm install --save-dev /path/to/acp-evals-2.0.0.tgz`. The harness is the program that runs the model and exposes its tools over ACP.
 
 For a first run, save this as `suite.mjs`. The bundled receipt case asks for a release receipt whose exact text appears only in its `AGENTS.md` fixture.
 

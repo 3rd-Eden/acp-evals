@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createConsoleReporter, evaluateGates, exitStatus, renderTable } from './report.mjs';
-import { runSuite } from './suite.mjs';
+import { waitUntil } from 'sumo/util';
+import { once } from 'node:events';
+import { localAgent, localConfiguration, peerDefaults } from './test-support/capture.mjs';
+import { stripVTControlCharacters } from 'node:util';
+import { buildReport, createConsoleReporter, evaluateGates, exitStatus, renderTable } from './report.mjs';
+import { gradeSuiteResults, runSuite } from './suite.mjs';
+import { suite as recordedSkillSuite } from './examples/snapshots/grok-4.7/skill.eval.mjs';
 
 const checkout = import.meta.dirname;
 const suites = join(checkout, 'test-support/suites');
-const CLEAR = ['ACP_EVAL_MODE', 'ACP_EVAL_BARRIER', 'ACP_EVAL_BARRIER_COUNT', 'ACP_EVAL_HOLD', 'ACP_EVAL_RELEASE', 'ACP_EVAL_PIDS', 'ACP_EVAL_LAUNCH_LOG'];
+
+function tableColumns(text, ...names) {
+  const [header, ...rows] = stripVTControlCharacters(text).split('\n')
+    .filter(line => line.startsWith('│'))
+    .map(line => line.split('│').map(cell => cell.trim()));
+  return rows.map(row => names.map(name => row[header.indexOf(name)]));
+}
 
 test('report compares peak context for two instruction revisions with matching inputs', async t => {
   const root = mkdtempSync(join(tmpdir(), 'acp-context-revisions-'));
@@ -17,7 +28,7 @@ test('report compares peak context for two instruction revisions with matching i
   const instructions = join(root, 'policy.md');
   const fixture = join(root, 'input.txt');
   const scenario = join(root, 'scenario.json');
-  const agentCommand = [process.execPath, join(checkout, 'test-support/local-agent.mjs'), '--scenario=' + scenario].map(JSON.stringify).join(' ');
+  const agentCommand = localAgent + ' ' + JSON.stringify('--scenario=' + scenario);
   const suite = {
     id: 'context', configurations: [{ id: 'local', harness: 'fixture', model: 'fixture', agentCommand }],
     cases: [{ id: 'lookup', prompt: 'Read input.txt and save the answer.', modes: ['present'],
@@ -50,8 +61,13 @@ test('report compares peak context for two instruction revisions with matching i
   assert.deepEqual(pair.effort.peak_context_used, { baseline: 7000, treatment: 4500, delta: -2500 });
   assert.equal(rows[0].attempts[0].peak_context_used, 4500);
   assert.equal(rows[0].effort.peak_context_used.value, 4500);
+  assert.deepEqual(tableColumns(renderTable({ rows }), 'peak tokens', 'Δ peak'), [['4500', '-2500']]);
   assert.equal(gates.met, true);
   assert.equal(report(current, revised).status, 1);
+  await gradeSuiteResults({ ...suite, graderRevision: 'v2' }, { resultRoot: revised });
+  const differentGraders = report(revised, current);
+  assert.equal(differentGraders.status, 2);
+  assert.match(differentGraders.stderr, /different graders/);
   writeFileSync(fixture, 'changed input');
   const changed = await record('changed', 1000);
   const mismatch = report(changed, current);
@@ -59,15 +75,140 @@ test('report compares peak context for two instruction revisions with matching i
   assert.match(mismatch.stderr, /matching trial settings/);
 });
 
-function childEnv(extra = {}) {
-  const env = { ...process.env };
-  for (const key of CLEAR) delete env[key];
-  return { ...env, ...extra };
-}
-
-function run(bin, args, { env = childEnv(), timeout = 30_000 } = {}) {
+function run(bin, args, { env = { ...process.env, ...peerDefaults }, timeout = 30_000 } = {}) {
   return spawnSync(bin, args, { encoding: 'utf8', env, timeout });
 }
+
+test('quality counts repeats once per trial and links each failure to its evidence', async t => {
+  const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-quality-'));
+  t.after(() => rmSync(resultRoot, { recursive: true, force: true }));
+  const suite = {
+    id: 'quality', configurations: [localConfiguration], repeats: 2,
+    cases: [{ id: 'answer', modes: ['absent'], prompt: 'Answer the question.',
+      checks: { format: () => false, content: () => false, source: () => true } }],
+  };
+  await runSuite(suite, { resultRoot });
+  const report = buildReport(resultRoot);
+  assert.equal(report.quality.length, 1);
+  const [group] = report.quality;
+  assert.deepEqual(group.passed, { value: 0, denominator: 2 });
+  assert.deepEqual(group.checks.map(check => check.passed.value), [0, 0, 2]);
+  assert.deepEqual(group.checks[0].failed_trials, report.rows.map(row => row.id));
+  assert.deepEqual(group.checks[2].failed_trials, []);
+  assert.match(renderTable(report), /format failed in 2\/2 trials/);
+  const filtered = buildReport(resultRoot, { filter: { repeats: [2] } });
+  assert.deepEqual(filtered.quality[0].checks[0].failed_trials, [report.rows[1].id]);
+  assert.equal(filtered.quality[0].passed.denominator, 1);
+  await gradeSuiteResults({ ...suite, graderRevision: 'v2' }, { resultRoot, filter: { repeats: [2] } });
+  const revised = buildReport(resultRoot);
+  assert.deepEqual(revised.quality.map(group => group.passed.denominator), [1, 1]);
+  assert.notEqual(revised.quality[0].grader_revision, revised.quality[1].grader_revision);
+});
+
+test('the table separates tool call counts from signed differences when both modes pass', async t => {
+  const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-call-counts-'));
+  t.after(() => rmSync(resultRoot, { recursive: true, force: true }));
+  cpSync(join(checkout, 'examples/snapshots/grok-4.7/skill'), resultRoot, { recursive: true });
+  const suite = { ...recordedSkillSuite, cases: [{ ...recordedSkillSuite.cases[0], checks: { example: () => true } }] };
+  await gradeSuiteResults(suite, { resultRoot });
+  const report = buildReport(resultRoot);
+  assert.deepEqual(tableColumns(renderTable(report), 'mode', 'passed', 'calls', 'Δ calls'), [
+    ['absent', '1/1', '3', '—'],
+    ['discovery', '1/1', '5', '+2'],
+  ]);
+
+  const treatment = report.rows[1];
+  const rows = [1, 3].map(value => ({
+    ...treatment, effort: { ...treatment.effort, tool_calls: { value, unit: 'count' }, tool_call_delta: value - 3 },
+  }));
+  assert.deepEqual(tableColumns(renderTable({ rows }), 'calls', 'Δ calls'), [['1', '-2'], ['3', '0']]);
+});
+
+test('report blocks a mixed-grader comparison until both modes are regraded together', async t => {
+  const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-partial-grade-'));
+  t.after(() => rmSync(resultRoot, { recursive: true, force: true }));
+  cpSync(join(checkout, 'examples/snapshots/grok-4.7/skill'), resultRoot, { recursive: true });
+  const withCheck = example => ({
+    ...recordedSkillSuite, cases: [{ ...recordedSkillSuite.cases[0], checks: { example } }],
+  });
+  const report = (...args) => run(process.execPath, [join(checkout, 'cli.mjs'), 'report', resultRoot, ...args]);
+  const passing = withCheck(() => true);
+  await gradeSuiteResults(withCheck(() => false), { resultRoot });
+  await gradeSuiteResults(passing, { resultRoot, filter: { modes: ['discovery'] } });
+
+  const single = report('--mode', 'discovery', '--format', 'json');
+  assert.equal(single.status, 0, single.stderr);
+  assert.deepEqual(JSON.parse(single.stdout).comparisons.pairs, []);
+
+  const mixed = report('--format', 'json');
+  assert.equal(mixed.status, 2, mixed.stderr);
+  const { rows, comparisons, gates } = JSON.parse(mixed.stdout);
+  const [pair] = comparisons.pairs;
+  assert.deepEqual(rows.map(row => [row.mode, row.passed, row.failed]), [['absent', 0, 1], ['discovery', 1, 0]]);
+  assert.ok(rows[0].diagnostics.length);
+  assert.equal(pair.reason, 'grader_mismatch');
+  assert.equal(pair.observation, false);
+  assert.deepEqual(pair.improvements, []);
+  assert.equal(gates.met, false);
+  assert.ok(gates.results.some(item => item.id === `comparison:${rows[1].id}` && !item.met && item.reason === pair.reason));
+  const text = report();
+  assert.equal(text.status, 2, text.stderr);
+  assert.match(text.stdout, /summarize__target__discovery__r1.*absent.*grader.*[Rr]egrade both/);
+
+  await gradeSuiteResults({ ...passing, graderRevision: 'v2' }, { resultRoot, filter: { modes: ['absent'] } });
+  const bothPassed = report('--format', 'json');
+  assert.equal(bothPassed.status, 2, bothPassed.stderr);
+  const passingRows = JSON.parse(bothPassed.stdout).rows;
+  assert.deepEqual(passingRows.map(row => row.passed), [1, 1]);
+  assert.deepEqual(passingRows.map(row => row.effort.tool_calls.value), [3, 5]);
+  assert.equal(passingRows[1].effort.tool_call_delta, null);
+  assert.deepEqual(tableColumns(renderTable({ rows: passingRows }), 'calls', 'Δ calls'), [['3', '—'], ['5', '—']]);
+
+  await gradeSuiteResults(withCheck(({ run }) => run.mode === 'discovery'), { resultRoot });
+  const restored = report('--format', 'json');
+  assert.equal(restored.status, 0, restored.stderr);
+  const [valid] = JSON.parse(restored.stdout).comparisons.pairs;
+  assert.equal(valid.observation, true);
+  assert.deepEqual(valid.improvements, ['example']);
+});
+
+test('a grader exception in an allowed baseline blocks the report and cannot show an improvement', async t => {
+  const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-grader-error-'));
+  t.after(() => rmSync(resultRoot, { recursive: true, force: true }));
+  cpSync(join(checkout, 'examples/snapshots/grok-4.7/skill'), resultRoot, { recursive: true });
+  const checks = {
+    format: ({ run }) => {
+      if (run.mode === 'absent') throw new TypeError('broken format helper');
+      return true;
+    },
+    later: () => true,
+  };
+  const suite = { ...recordedSkillSuite, cases: [{ ...recordedSkillSuite.cases[0], checks }] };
+  await gradeSuiteResults(suite, { resultRoot });
+  const report = () => run(process.execPath, [join(checkout, 'cli.mjs'), 'report', resultRoot, '--format', 'json']);
+  const broken = report();
+  assert.equal(broken.status, 2, broken.stderr);
+  const { rows, counts, gates, comparisons, quality } = JSON.parse(broken.stdout);
+  assert.deepEqual(quality.map(group => group.mode), ['discovery']);
+  const baseline = rows.find(row => row.mode === 'absent');
+  assert.equal(baseline.grader_setup_errors, 1);
+  assert.equal(baseline.failed, 0);
+  assert.equal(baseline.passed, 1);
+  assert.match(baseline.diagnostics[0], /Grader error in "format".*broken format helper/);
+  assert.equal(counts.failed_assertions.value, 0);
+  assert.ok(gates.results.some(item => item.mode === 'absent' && !item.met && item.reason === 'incomplete'));
+  const [pair] = comparisons.pairs;
+  assert.equal(pair.comparable, false);
+  assert.deepEqual(pair.improvements, []);
+  assert.deepEqual(pair.regressions, []);
+  assert.deepEqual(pair.unmatched_checks, ['format']);
+
+  checks.format = ({ run }) => run.mode !== 'absent';
+  await gradeSuiteResults(suite, { resultRoot });
+  const corrected = report();
+  assert.equal(corrected.status, 0, corrected.stderr);
+  assert.deepEqual(JSON.parse(corrected.stdout).comparisons.pairs[0].improvements, ['format']);
+});
 
 test('console progress, exit precedence, and the example report stay explicit', () => {
   const tty = [];
@@ -116,8 +257,7 @@ test('console progress, exit precedence, and the example report stay explicit', 
   assert.equal(example.comparisons.counts.unmatched, example.comparisons.unmatched.length);
   assert.deepEqual(example.gates, evaluateGates(example.rows, example.comparisons.pairs));
   const table = renderTable(example);
-  assert.match(table, /calls 0/);
-  assert.match(table, /calls unknown/);
+  assert.deepEqual(tableColumns(table, 'calls', 'Δ calls'), [['0', '—'], ['unknown', '—']]);
   assert.match(table, /evidence: run-example\/unmetered__local__absent__r1\/attempt-1/);
   assert.match(table, /diagnostic: Output did not match the expected text/);
 
@@ -197,7 +337,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   t.after(() => rmSync(installDir, { recursive: true, force: true }));
   writeFileSync(join(installDir, 'package.json'), JSON.stringify({ name: 'cli-consumer', private: true }));
   const installed = spawnSync('npm', ['install', '--silent', checkout], {
-    cwd: installDir, encoding: 'utf8', timeout: 120_000, env: childEnv(),
+    cwd: installDir, encoding: 'utf8', timeout: 120_000, env: { ...process.env, ...peerDefaults },
   });
   assert.equal(installed.status, 0, installed.stderr);
   const bin = join(installDir, 'node_modules', '.bin', 'acp-evals');
@@ -268,13 +408,13 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
     ['grade', baseline, '--results', out],
     ['report', out, '--format', 'json'],
   ]) {
-    const result = run(bin, args, { env: childEnv({ ACP_EVAL_LAUNCH_LOG: log }) });
+    const result = run(bin, args, { env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: log } });
     assert.equal(result.status, 0, result.stderr);
   }
   assert.equal(existsSync(log), false);
 
   const orderOut = join(work, 'order');
-  const ordered = run(bin, ['run', order, '--out', orderOut, '--concurrency', '2'], { env: childEnv({ CI: 'true' }) });
+  const ordered = run(bin, ['run', order, '--out', orderOut, '--concurrency', '2'], { env: { ...process.env, ...peerDefaults, CI: 'true' } });
   assert.equal(ordered.status, 0, ordered.stderr);
   assert.equal(ordered.stdout, '');
   const events = ordered.stderr.split('\n');
@@ -296,20 +436,19 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   const usageOut = join(work, 'usage');
   const usageRun = run(bin, ['run', usage, '--out', usageOut, '--concurrency', '2']);
   assert.equal(usageRun.status, 1, usageRun.stderr);
-  assert.match(usageRun.stderr, /calls unknown/);
-  assert.doesNotMatch(usageRun.stderr, /calls 0/);
+  assert.deepEqual(tableColumns(usageRun.stderr, 'calls', 'Δ calls'), [['unknown', '—'], ['unknown', '—']]);
   const usageReport = JSON.parse(readFileSync(join(usageOut, 'report.json'), 'utf8'));
   assert.equal(usageReport.rows.every(row => row.effort.tool_calls.value === null), true);
   assert.equal(usageReport.gates.results.some(item => item.reason === 'missing_metric'), true);
 
   const invalidLog = join(work, 'invalid-launches.txt');
   const invalid = run(bin, ['run', order, '--out', join(work, 'invalid'), '--case', 'missing'], {
-    env: childEnv({ ACP_EVAL_LAUNCH_LOG: invalidLog }),
+    env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: invalidLog },
   });
   assert.equal(invalid.status, 2, invalid.stderr);
   assert.match(invalid.stderr, /no trials match the filter/);
   assert.equal(existsSync(invalidLog), false);
-  const misspelled = run(bin, ['plan', order, '--cases', 'slow'], { env: childEnv({ ACP_EVAL_LAUNCH_LOG: invalidLog }) });
+  const misspelled = run(bin, ['plan', order, '--cases', 'slow'], { env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: invalidLog } });
   assert.equal(misspelled.status, 2, misspelled.stderr);
   assert.match(misspelled.stderr, /unknown option '--cases'/);
   assert.equal(existsSync(invalidLog), false);
@@ -317,7 +456,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   const invalidPrices = join(work, 'invalid-prices.json');
   writeFileSync(invalidPrices, '{}\n');
   const badPrices = run(bin, ['run', order, '--out', join(work, 'bad-prices'), '--prices', invalidPrices], {
-    env: childEnv({ ACP_EVAL_LAUNCH_LOG: invalidLog }),
+    env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: invalidLog },
   });
   assert.equal(badPrices.status, 2, badPrices.stderr);
   assert.match(badPrices.stderr, /invalid prices/);
@@ -332,7 +471,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(existsSync(join(thrownOut, thrownReport.rows[0].evidence, 'workspace')), true);
 
   const errorOut = join(work, 'error');
-  const errored = run(bin, ['run', strict, '--out', errorOut], { env: childEnv({ ACP_EVAL_MODE: 'error' }) });
+  const errored = run(bin, ['run', strict, '--out', errorOut], { env: { ...process.env, ...peerDefaults, ACP_EVAL_MODE: 'error' } });
   assert.equal(errored.status, 2, errored.stderr);
   const errorReport = JSON.parse(readFileSync(join(errorOut, 'report.json'), 'utf8'));
   assert.ok(errorReport.counts.execution_errors.value > 0);
@@ -341,30 +480,81 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   const interruptOut = join(work, 'interrupt');
   const interruptLog = join(work, 'interrupt-launches.txt');
   const child = spawn(bin, ['run', baseline, '--out', interruptOut, '--concurrency', '1'], {
-    env: childEnv({
+    env: { ...process.env, ...peerDefaults,
       ACP_EVAL_MODE: 'delay',
       ACP_EVAL_HOLD: '1',
       ACP_EVAL_RELEASE: join(work, 'never'),
       ACP_EVAL_LAUNCH_LOG: interruptLog,
-    }),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const output = { stdout: '', stderr: '' };
   child.stdout.on('data', chunk => { output.stdout += chunk; });
   child.stderr.on('data', chunk => { output.stderr += chunk; });
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    if (existsSync(interruptLog) && readFileSync(interruptLog, 'utf8').trim()) break;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  assert.equal(existsSync(interruptLog), true, output.stderr);
+  t.after(() => { if (child.exitCode == null && child.signalCode == null) child.kill('SIGKILL'); });
+  await waitUntil(() => existsSync(interruptLog) && readFileSync(interruptLog, 'utf8').trim(),
+    { timeoutMs: 15_000, intervalMs: 20 });
+  const exited = once(child, 'exit', { signal: AbortSignal.timeout(20_000) });
   child.kill('SIGINT');
-  const exitCode = await new Promise(resolve => {
-    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 20_000);
-    child.once('exit', code => { clearTimeout(timer); resolve(code); });
-  });
+  const [exitCode] = await exited;
   assert.equal(exitCode, 130, output.stderr);
   assert.equal(existsSync(join(interruptOut, 'suite.json')), true);
+});
+
+test('reports reject impossible quality requirements in saved gates and overrides', async t => {
+  const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-invalid-gates-'));
+  t.after(() => rmSync(resultRoot, { recursive: true, force: true }));
+  cpSync(join(checkout, 'examples/snapshots/grok-4.7/skill'), resultRoot, { recursive: true });
+  const path = join(resultRoot, 'suite.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8'));
+  const filter = { modes: ['discovery'] };
+  const gates = { quality: { pass: ['discovery', 'present'] } };
+  assert.throws(() => buildReport(resultRoot, { gates, filter }), /quality\.pass.*present/);
+  assert.throws(() => buildReport(resultRoot, { gates: { quality: { pass: [] } } }), /quality\.pass/);
+
+  // A filtered regrade cannot introduce a requirement only the new suite can produce.
+  await assert.rejects(gradeSuiteResults({
+    ...recordedSkillSuite, cases: [{ ...recordedSkillSuite.cases[0], modes: ['absent', 'discovery', 'explicit'] }],
+    gates: { quality: { pass: ['discovery', 'explicit'] } },
+  }, { resultRoot, filter }), /quality\.pass.*explicit/);
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), manifest);
+
+  writeFileSync(path, JSON.stringify({ ...manifest, gates }));
+  const report = run(process.execPath, [join(checkout, 'cli.mjs'), 'report', resultRoot, '--mode', 'discovery']);
+  assert.equal(report.status, 2, report.stderr);
+  assert.match(report.stderr, /quality\.pass.*present/);
+});
+
+test('a filtered quality gate needs a required mode even when the baseline may fail', async t => {
+  const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-required-modes-'));
+  t.after(() => rmSync(resultRoot, { recursive: true, force: true }));
+  cpSync(join(checkout, 'examples/snapshots/grok-4.7/skill'), resultRoot, { recursive: true });
+  const report = (...args) => run(process.execPath, [join(checkout, 'cli.mjs'), 'report', resultRoot, ...args]);
+  await gradeSuiteResults(recordedSkillSuite, { resultRoot });
+  const baseline = report('--mode', 'absent', '--format', 'json');
+  assert.equal(baseline.status, 2, baseline.stderr);
+  const { rows, gates } = JSON.parse(baseline.stdout);
+  assert.equal(rows.find(row => row.mode === 'absent').failed, 1);
+  assert.equal(gates.met, false);
+  assert.deepEqual(gates.skipped_modes, ['discovery']);
+  assert.ok(gates.results.some(item => item.mode === 'absent' && item.met && item.expected));
+  assert.ok(gates.results.some(item => item.reason === 'missing_modes' && !item.met));
+
+  const quality = { pass: ['discovery'] };
+  const filter = { modes: ['absent'] };
+  const uncovered = buildReport(resultRoot, { filter, gates: { quality } });
+  assert.equal(exitStatus({ cells: uncovered.rows, gate: uncovered.gates }), 2);
+  const exempt = buildReport(resultRoot, { filter, gates: { quality: { allowFailure: ['absent'] } } });
+  assert.equal(exitStatus({ cells: exempt.rows, gate: exempt.gates }), 0);
+
+  const strict = { pass: ['absent', 'discovery'], requireAllModes: true };
+  await gradeSuiteResults({ ...recordedSkillSuite, gates: { quality: strict } }, { resultRoot });
+  const partial = report('--mode', 'discovery');
+  assert.equal(partial.status, 2, partial.stderr);
+  assert.match(partial.stdout, /Incomplete quality coverage.*Skipped required quality modes: absent/);
+  const complete = report('--format', 'json');
+  assert.equal(complete.status, 1, complete.stderr);
+  assert.deepEqual(JSON.parse(complete.stdout).gates.skipped_modes, []);
 });
 
 test('grade persists selected gates and filtered reports use selected rows for exit status', { timeout: 30_000 }, t => {
@@ -372,7 +562,6 @@ test('grade persists selected gates and filtered reports use selected rows for e
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const resultRoot = join(root, 'results');
   const suitePath = join(root, 'suite.mjs');
-  const peer = [process.execPath, join(checkout, 'test-support/local-agent.mjs')].map(JSON.stringify).join(' ');
   const policy = join(root, 'policy.txt');
   writeFileSync(policy, 'Framework test policy.');
   const writeSuite = (gates, oneChecks) => writeFileSync(suitePath, `import { SetupError } from ${JSON.stringify(join(checkout, 'index.mjs'))};
@@ -382,14 +571,14 @@ test('grade persists selected gates and filtered reports use selected rows for e
         { id: 'one', prompt: 'Run the first trial.', modes: ['absent'], checks: ${oneChecks} },
         { id: 'good', prompt: 'Run the second trial.', modes: ['present'], checks: { expected: () => true },
           instructions: { source: ${JSON.stringify(policy)}, destination: 'AGENTS.md' } },
-      ], configurations: [{ id: 'local', harness: 'local', model: 'fixture', agentCommand: ${JSON.stringify(peer)} }],
+      ], configurations: [{ id: 'local', harness: 'local', model: 'fixture', agentCommand: ${JSON.stringify(localAgent)} }],
     };\n`);
   writeSuite({ allowFailure: ['absent'] }, '{ expected: () => true }');
   const executed = run(process.execPath, [join(checkout, 'cli.mjs'), 'run', suitePath, '--out', resultRoot]);
   assert.equal(executed.status, 0, executed.stderr);
   const manifest = JSON.parse(readFileSync(join(resultRoot, 'suite.json'), 'utf8'));
   const one = manifest.cells.find(cell => cell.case_id === 'one');
-  writeSuite({ pass: ['absent'] }, `{
+  writeSuite({ pass: ['absent', 'present'] }, `{
     setup: () => { throw new SetupError('grader setup unavailable'); },
     later: () => true,
   }`);
@@ -406,7 +595,11 @@ test('grade persists selected gates and filtered reports use selected rows for e
 
   const filtered = run(process.execPath, [join(checkout, 'cli.mjs'), 'report', resultRoot, '--format', 'json', '--case', 'good']);
   assert.equal(filtered.status, 0, filtered.stderr);
-  assert.equal(JSON.parse(filtered.stdout).rows.filter(row => row.selected !== false).length, 1);
+  const { rows, gates } = JSON.parse(filtered.stdout);
+  assert.equal(rows.filter(row => row.selected !== false).length, 1);
+  assert.deepEqual(gates.skipped_modes, ['absent']);
+  assert.deepEqual(gates.results.map(item => item.mode), ['present']);
+  assert.match(renderTable({ rows, gates }), /Skipped required quality modes: absent/);
 });
 
 test('a relocated suite replays offline and refuses swapped recordings', { timeout: 30_000 }, t => {
@@ -422,7 +615,7 @@ test('a relocated suite replays offline and refuses swapped recordings', { timeo
   const moved = join(root, 'relocated');
   renameSync(original, moved);
   const log = join(root, 'launches.txt');
-  const env = childEnv({ ACP_EVAL_LAUNCH_LOG: log });
+  const env = { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: log };
   const replay = run(process.execPath, [bin, 'report', moved, '--format', 'json'], { env });
   assert.equal(replay.status, 0, replay.stderr);
   assert.deepEqual(JSON.parse(replay.stdout), expected);

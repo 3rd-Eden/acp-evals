@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readWorkspaceFile } from './read-workspace-file.mjs';
 
 /** A plain agent task that checks the exact contents of order.txt. */
 export const agentCase = {
@@ -8,7 +7,7 @@ export const agentCase = {
   prompt: 'Write order.txt with one component per line: api, then web.',
   checks: {
     'order.txt lists api then web': ({ workspace }) => {
-      assert.equal(readFileSync(join(workspace, 'order.txt'), 'utf8'), 'api\nweb\n');
+      assert.equal(readWorkspaceFile(workspace, 'order.txt'), 'api\nweb\n');
     },
   },
 };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readTurnUpdates } from '../evidence.mjs';
 
 /** Compare the assistant's exact reply with a receipt supplied in AGENTS.md. */
 export const receiptCase = {
@@ -9,8 +9,7 @@ export const receiptCase = {
   instructions: { source: join(import.meta.dirname, 'receipt-policy.txt'), destination: 'AGENTS.md' },
   checks: {
     'reply matches the exact project receipt': ({ result }) => {
-      const lines = readFileSync(join(result, 'events.jsonl'), 'utf8').trim().split('\n');
-      const text = lines.map(line => JSON.parse(line).params?.update)
+      const text = readTurnUpdates(result)
         .filter(update => update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
         .map(update => update.content.text).join('');
       assert.equal(text.trim(), 'cedar-8417 | ready');

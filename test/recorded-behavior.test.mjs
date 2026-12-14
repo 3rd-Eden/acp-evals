@@ -3,9 +3,11 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, wri
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
+import { decodeTranscript } from 'sumo/transcript/acp';
+import { textOf } from 'sumo/util';
 import { pathToFileURL } from 'node:url';
-import { readToolCalls, replaySuite, skillActivation } from '../index.mjs';
-import { verifyRecording } from '../recording.mjs';
+import { parseEventChunks, readToolCalls, replaySuite, skillActivation } from '../index.mjs';
+import { readVerifiedRecording } from '../recording.mjs';
 import { readSuiteResults } from '../results.mjs';
 import { suite as skillSuite } from '../examples/snapshots/grok-4.7/skill.eval.mjs';
 
@@ -25,10 +27,10 @@ function read(directory, path) {
 }
 
 function assistantReply(directory) {
-  return read(directory, 'events.jsonl').trimEnd().split('\n')
-    .map(line => JSON.parse(line).params?.update)
+  const { events } = decodeTranscript(read(directory, 'events.jsonl'));
+  return textOf(events.map(({ value }) => value.params?.update)
     .filter(update => update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
-    .map(update => update.content.text).join('');
+    .map(update => update.content));
 }
 
 function verifyPair(resultRoot, treatmentMode) {
@@ -56,6 +58,15 @@ function expectSkill(resultRoot, report) {
   const activation = skillActivation(discovery, { skill });
   assert.equal(activation.status, 'observed');
   const calls = readToolCalls(discovery);
+  const { transcript, run } = readVerifiedRecording(discovery);
+  assert.equal(transcript.events.length, 97);
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every(call => call.status === 'completed'));
+  const bytes = readFileSync(join(discovery, 'events.jsonl'));
+  const facts = parseEventChunks([bytes.subarray(0, 257), bytes.subarray(257)]);
+  assert.equal(facts.model_confirmed, run.model_confirmed);
+  assert.equal(facts.stop_reason, run.stop_reason);
+  assert.equal(facts.protocol_version, run.protocol_version);
   const skillRead = calls.find(call => call.id === activation.event.tool_call_id);
   assert.equal(skillRead.kind, 'read');
   assert.equal(skillRead.status, 'completed');
@@ -66,7 +77,8 @@ function expectSkill(resultRoot, report) {
   assert.ok(edit.output.some(output => output.type === 'diff'
     && output.newText.endsWith(read(discovery, 'workspace/summary.txt').trimEnd())));
 
-  verifyReport(report, [['absent', 1, 1], ['discovery', 2, 0]]);
+  verifyReport(report, [['absent', 4, 1], ['discovery', 5, 0]]);
+  assert.deepEqual(report.comparisons.pairs[0].improvements, ['last line uses the skill format']);
   assert.equal(existsSync(join(discovery, 'grade.json')), false);
 }
 
@@ -119,12 +131,12 @@ test('recording verification rejects a partial tail and a complete invalid envel
   const path = join(discovery, 'events.jsonl');
   const prefix = read(discovery, 'events.jsonl').trimEnd() + '\n';
   const line = prefix.split('\n').length;
-  assert.ok(verifyRecording(discovery));
+  assert.ok(readVerifiedRecording(discovery).recordingId);
 
   writeFileSync(path, prefix + '{"jsonrpc":\n');
-  assert.throws(() => verifyRecording(discovery), new RegExp(`invalid trial recording: invalid events.jsonl at line ${line}$`));
+  assert.throws(() => readVerifiedRecording(discovery), new RegExp(`invalid trial recording: invalid events.jsonl at line ${line}$`));
   writeFileSync(path, prefix + '{"jsonrpc":"2.0","id":1}\n');
-  assert.throws(() => verifyRecording(discovery), new RegExp(`invalid trial recording: invalid JSON-RPC envelope at line ${line}$`));
+  assert.throws(() => readVerifiedRecording(discovery), new RegExp(`invalid trial recording: invalid JSON-RPC envelope at line ${line}$`));
 });
 
 test('changing the adapter command requires a new capture', async t => {

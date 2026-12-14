@@ -1,3 +1,4 @@
+import mockEnv from 'mocked-env';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,14 +42,7 @@ test('Codex trial changes only thread/start and preserves the selected backend a
     writeFileSync('probe.json', child.stdout);
     await import(${JSON.stringify(new URL('./test-support/local-agent.mjs', import.meta.url).href)});
   `);
-  const saved = { CODEX_PATH: process.env.CODEX_PATH, NODE_OPTIONS: process.env.NODE_OPTIONS };
-  t.after(() => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-  process.env.NODE_OPTIONS = '--no-warnings';
+  t.after(mockEnv({ CODEX_PATH: undefined, NODE_OPTIONS: '--no-warnings' }));
   for (const [name, harness, persistent, custom] of [
     ['bundled', 'codex', undefined, false],
     ['persistent', 'codex', true, false],

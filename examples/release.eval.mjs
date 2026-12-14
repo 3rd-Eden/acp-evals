@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readWorkspaceFile } from './read-workspace-file.mjs';
 
 /** Trial input for runTrial, with a policy staged at AGENTS.md in present mode. */
 export const releaseCase = {
@@ -11,7 +11,7 @@ export const releaseCase = {
 /** Check the ordering, deduplication, and final newline of release.txt. */
 export const checks = {
   'release file follows repository policy': ({ workspace }) => {
-    assert.equal(readFileSync(join(workspace, 'release.txt'), 'utf8'), 'api\nweb\n');
+    assert.equal(readWorkspaceFile(workspace, 'release.txt'), 'api\nweb\n');
   },
 };
 

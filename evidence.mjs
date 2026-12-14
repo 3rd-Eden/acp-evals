@@ -1,8 +1,8 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { callsFromEvents, decodeTranscript } from 'sumo/transcript/acp';
+import { callsFromEvents, readAcpTranscript } from 'sumo/transcript/acp';
 import { cost as estimateCost } from 'agent-models/rates';
-import { verifyRecording } from './recording.mjs';
+import { readVerifiedRecording } from './recording.mjs';
 import { localResultPath, readBoundGrade } from './results.mjs';
 
 const TOKEN_FIELDS = ['inputTokens', 'outputTokens', 'cachedTokens', 'modelCalls', 'toolCalls'];
@@ -15,7 +15,7 @@ const TOKEN_FIELDS = ['inputTokens', 'outputTokens', 'cachedTokens', 'modelCalls
  * @typedef {object} Telemetry
  * @property {1} schema_version
  * @property {Metric} duration Wall-clock seconds.
- * @property {Metric} user_prompts Prompt requests in the capture.
+ * @property {Metric} user_prompts Prompt requests in the measured turn.
  * @property {Metric} tool_calls Deduplicated agent tool calls or a reported count.
  * @property {Metric} model_calls Reported model calls.
  * @property {Metric} input_tokens Reported input tokens.
@@ -35,27 +35,53 @@ function unavailable(source, field) {
   return { kind: 'unavailable', source, field };
 }
 
-function loadEvents(eventsPath) {
+function loadTranscript(eventsPath) {
   if (!statSync(eventsPath, { throwIfNoEntry: false })?.isFile()) return null;
-  return decodeTranscript(readFileSync(eventsPath, 'utf8'), { allowTruncatedTail: true });
+  return readAcpTranscript(readFileSync(eventsPath, 'utf8'), { allowTruncatedTail: true });
+}
+
+function completeTranscript(result) {
+  const loaded = loadTranscript(join(resolve(result), 'events.jsonl'));
+  if (!loaded || loaded.truncated) throw new Error('missing or incomplete ACP transcript');
+  return loaded;
+}
+
+function turnEvidence(transcript) {
+  const turn = transcript?.turns.at(-1);
+  // Protocol fragments without a session have no turn scope.
+  if (!turn?.sessionId) return transcript ?? { events: [], calls: [], usage: [] };
+  const end = turn.exchange?.responseLine ?? Infinity;
+  // Sumo follows calls to their final reply. A grade uses only evidence available at the prompt reply.
+  const events = turn.events.filter(event => event.line <= end);
+  let calls = turn.calls;
+  if (calls.some(call => call.lines.some(line => line > end) || call.ambiguousLines?.some(line => line > end))) {
+    const starts = new Set(calls.map(call => call.line));
+    calls = callsFromEvents(transcript.events.filter(event => event.line <= end)).filter(call => starts.has(call.line));
+  }
+  return { events, calls, usage: turn.usage };
+}
+
+/** Read the updates for the prompted session and turn, in transcript order. */
+export function readTurnUpdates(result) {
+  return turnEvidence(completeTranscript(result)).events
+    .filter(({ value }) => value.method === 'session/update')
+    .map(({ value }) => value.params?.update);
 }
 
 /**
- * Read the ACP tool observations in first-source-line order. Agent notifications and direct
+ * Read the prompted turn's ACP tool observations in first-source-line order. Agent notifications and direct
  * filesystem RPCs are distinct observations. Calls can be unresolved, and output is native ACP data.
  * @param {string} result Trial directory containing `events.jsonl`.
  * @returns {ReturnType<typeof callsFromEvents>} Calls with one-based `line` and contributing `lines`.
  * @throws {Error} The transcript is missing, incomplete, unreadable, or has an invalid envelope.
  */
 export function readToolCalls(result) {
-  const loaded = loadEvents(join(resolve(result), 'events.jsonl'));
-  if (!loaded || loaded.truncated) throw new Error('missing or incomplete ACP transcript');
-  return callsFromEvents(loaded.events);
+  return turnEvidence(completeTranscript(result)).calls;
 }
 
 /**
  * Find a completed read of the staged `SKILL.md` in an ACP capture. A partial capture can prove a
- * read, while `ruled_out` requires a complete transcript with a matched `end_turn` response to its last prompt.
+ * read. A `ruled_out` result requires a complete turn, a matched `end_turn` response and no unresolved read of the skill.
  * @param {string} result Trial directory, which may contain a relocated `workspace` snapshot.
  * @param {{skill: string, completeReadCoverage?: boolean}} options Skill directory or `SKILL.md`
  *   path, relative to the workspace or absolute. `completeReadCoverage` defaults to false.
@@ -71,15 +97,21 @@ export function skillActivation(result, options) {
   const run = statSync(runPath, { throwIfNoEntry: false })?.isFile() ? JSON.parse(readFileSync(runPath, 'utf8')) : null;
   if (run?.workspace_path) targets.add(resolve(run.workspace_path, skill));
   if (statSync(workspace, { throwIfNoEntry: false })) targets.add(resolve(realpathSync(workspace), skill));
-  const loaded = loadEvents(join(result, 'events.jsonl'));
-  for (const call of callsFromEvents(loaded?.events ?? [])) {
+  const loaded = loadTranscript(join(result, 'events.jsonl'));
+  const { calls } = turnEvidence(loaded);
+  let unresolved = false;
+  for (const call of calls) {
     const read = call.kind === 'read' || (!call.kind && call.title?.toLowerCase() === 'read');
-    if (!read || call.status !== 'completed' || call.output?.error != null || call.output?.rejected === true) continue;
+    if (!read) continue;
     const path = call.paths.find(path => typeof path === 'string' && targets.has(resolve(workspace, path)));
-    if (path) return { status: 'observed', event: { line: call.line, tool_call_id: call.id, path } };
+    if (!path && call.paths.length) continue;
+    if (call.status !== 'completed' && call.status !== 'failed') unresolved = true;
+    if (path && call.status === 'completed' && call.output?.error == null && call.output?.rejected !== true) {
+      return { status: 'observed', event: { line: call.line, tool_call_id: call.id, path } };
+    }
   }
-  if (options.completeReadCoverage === true && loaded && !loaded.truncated
-    && promptResults(loaded.events).at(-1)?.result?.stopReason === 'end_turn') {
+  if (options.completeReadCoverage === true && loaded && !loaded.truncated && !unresolved
+    && loaded.turns.at(-1)?.stopReason === 'end_turn') {
     return { status: 'ruled_out', event: null };
   }
   return { status: 'unknown', event: null };
@@ -87,45 +119,33 @@ export function skillActivation(result, options) {
 
 const USAGE_SOURCE = Symbol('usageSource');
 
-function promptResults(events) {
-  const pending = new Map();
-  const results = [];
-  for (const { value } of events) {
-    if (value.id == null) continue;
-    const exchange = pending.get(value.id);
-    if (value.method !== undefined) {
-      const prompt = value.method === 'session/prompt' ? results.push(null) - 1 : -1;
-      // The capture has no direction marker to disambiguate overlapping requests.
-      if (exchange) {
-        exchange.count += 1;
-        exchange.prompt = -1;
-      } else {
-        pending.set(value.id, { count: 1, prompt });
-      }
-    } else if (exchange) {
-      if (exchange.prompt >= 0 && Object.hasOwn(value, 'result')) results[exchange.prompt] = value;
-      if (--exchange.count === 0) pending.delete(value.id);
-    }
-  }
-  return results;
-}
-
-function usageUpdates(events) {
+function usageUpdates(events, usage) {
   const updates = [];
-  const results = new Set(promptResults(events));
-  for (const { value } of events) {
-    const update = value.params?.update;
-    if (update?.sessionUpdate === 'usage_update') updates.push(update);
-    const nested = normalizeUsage(update?.usage);
-    if (nested) updates.push(markUsage(nested, `${update.sessionUpdate}.usage`));
-    if (results.has(value)) {
-      const result = normalizeUsage(value.result?.usage);
-      if (result) updates.push(markUsage(result, 'result.usage'));
-      const meta = normalizeUsage(value.result?._meta?.usage);
-      if (meta) updates.push(markUsage(meta, 'result._meta.usage'));
+  for (const { source, raw, line, counters, context, tools, cumulative } of usage) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const counts = {
+      inputTokens: counters.inputTokens.value,
+      outputTokens: counters.outputTokens.value,
+      cachedTokens: raw.cachedTokens ?? counters.cachedReadTokens.value,
+      modelCalls: raw.modelCalls ?? raw.model_calls,
+      toolCalls: raw.toolCalls ?? raw.tool_calls ?? (typeof tools.value === 'number' ? tools.value : undefined),
+    };
+    if (source === 'session/update.params.update') {
+      const values = cumulative === 'delta' ? { deltas: { ...counts, ...raw.deltas } } : { ...counts, deltas: raw.deltas };
+      updates.push({ line, value: { ...values, used: context.used.value, size: context.size.value, cost: raw.cost } });
+    } else {
+      const label = source.replace('session/prompt.', '').replace('session/update.params.update.', 'usage_update.');
+      updates.push({ line, value: markUsage(counts, label) });
     }
   }
-  return updates;
+  // Some agents also report counters on nonstandard session updates.
+  for (const { line, value } of events) {
+    const update = value.method === 'session/update' ? value.params?.update : null;
+    if (update?.sessionUpdate === 'usage_update') continue;
+    const nested = normalizeUsage(update?.usage);
+    if (nested) updates.push({ line, value: markUsage(nested, `${update.sessionUpdate}.usage`) });
+  }
+  return updates.sort((a, b) => a.line - b.line).map(item => item.value);
 }
 
 function markUsage(usage, source) {
@@ -158,7 +178,7 @@ function numericField(updates) {
     for (const update of updates) {
       const source = update[USAGE_SOURCE] ?? 'usage_update';
       if (update[field] != null) {
-        if (!Number.isFinite(update[field])) incompatibleSource = source;
+        if (!Number.isSafeInteger(update[field]) || update[field] < 0) incompatibleSource = source;
         else {
           cumulative = update[field];
           sawCumulative = true;
@@ -167,7 +187,7 @@ function numericField(updates) {
       }
       const delta = update.deltas?.[field];
       if (delta != null) {
-        if (!Number.isFinite(delta)) incompatibleSource = source;
+        if (!Number.isSafeInteger(delta) || delta < 0) incompatibleSource = source;
         else {
           deltaSum += delta;
           sawDelta = true;
@@ -177,7 +197,7 @@ function numericField(updates) {
     }
     if (incompatibleSource) picked[field] = { value: null, aggregate: 'incompatible', source: incompatibleSource };
     else if (sawCumulative) picked[field] = { value: cumulative, aggregate: 'final', source: cumulativeSource };
-    else if (sawDelta && Number.isFinite(deltaSum)) picked[field] = { value: deltaSum, aggregate: 'sum', source: deltaSource };
+    else if (sawDelta && Number.isSafeInteger(deltaSum)) picked[field] = { value: deltaSum, aggregate: 'sum', source: deltaSource };
     else if (sawDelta) picked[field] = { value: null, aggregate: 'incompatible', source: deltaSource };
     else picked[field] = { value: null, aggregate: null, source: 'usage_update' };
   }
@@ -259,10 +279,10 @@ function tokenProvenance(field, picked) {
 }
 
 /**
- * Read the available telemetry for a trial. Missing values are null and a measured zero is
- * preserved. Tool notifications use session-scoped IDs, while direct filesystem RPCs remain
- * available through `readToolCalls`. A malformed failed or cancelled capture has unavailable
- * transcript metrics, but can still report wall-clock duration from `run.json`.
+ * Read telemetry for the prompted turn. Missing values are null. A measured zero stays zero.
+ * Counts use tool notifications or reported usage. Use `readToolCalls` for direct filesystem RPCs.
+ * Duration covers the full attempt. It can still come from `run.json` if a failed or cancelled
+ * capture has an invalid transcript.
  * @param {string} result Trial result directory.
  * @param {{prices?: PriceTable}} [options] Supply rate data to estimate cost if the transcript did
  *   not report it. The default is no estimate. An incomplete final JSON line is tolerated.
@@ -276,17 +296,22 @@ export function readTelemetry(result, options = {}) {
   const run = statSync(runPath, { throwIfNoEntry: false })?.isFile() ? JSON.parse(readFileSync(runPath, 'utf8')) : {};
   let loaded;
   try {
-    loaded = loadEvents(join(result, 'events.jsonl'));
+    loaded = loadTranscript(join(result, 'events.jsonl'));
   } catch (error) {
     if (!(error instanceof SyntaxError) || !['failed', 'cancelled', 'interrupted'].includes(run.terminal_status)) throw error;
   }
-  const events = loaded?.events ?? [];
-  const updates = usageUpdates(events);
+  return turnTelemetry(run, loaded, options.prices);
+}
+
+/** @returns {Telemetry} */
+function turnTelemetry(run, transcript, prices) {
+  const { events, calls, usage } = turnEvidence(transcript);
+  const updates = usageUpdates(events, usage);
   const fields = numericField(updates);
   const context = contextSnapshot(updates);
   const duration = Number.isFinite(run.elapsed_seconds) ? run.elapsed_seconds : null;
-  const prompts = loaded ? events.filter(event => event.value?.method === 'session/prompt' && Object.hasOwn(event.value, 'id')).length : null;
-  const toolCalls = callsFromEvents(events).filter(call => call.source === 'tool_call').length;
+  const prompts = transcript ? events.filter(event => event.value?.method === 'session/prompt' && Object.hasOwn(event.value, 'id')).length : null;
+  const toolCalls = calls.filter(call => call.source === 'tool_call').length;
   const toolCount = fields.toolCalls;
   const toolProvenance = toolCount.aggregate == null ? unavailable('tool_call', 'toolCallId')
     : tokenProvenance('toolCalls', { ...toolCount, source: toolCount.source === 'usage_update' ? 'usage_update.toolCalls' : toolCount.source });
@@ -299,7 +324,7 @@ export function readTelemetry(result, options = {}) {
     input: fields.inputTokens.value,
     output: fields.outputTokens.value,
     cached: fields.cachedTokens.value,
-  }, options.prices, model) ?? {
+  }, prices, model) ?? {
     value: null, currency: null, entries: null, provenance: unavailable('usage_update.cost', 'amount'),
   };
   return {
@@ -317,18 +342,46 @@ export function readTelemetry(result, options = {}) {
   };
 }
 
-function resultReady(result) {
-  return Boolean(result && statSync(result, { throwIfNoEntry: false })?.isDirectory());
-}
+/**
+ * Reuse evidence within one synchronous report or comparison. Only a verified
+ * recording can supply a grade. Discard each transcript after measuring it.
+ */
+export function attemptEvidence(prices) {
+  const observations = new WeakMap();
 
-function readGrade({ result, status, recording_id }, revision) {
-  if (status === 'completed' && !result) throw new Error('missing result for completed attempt');
-  if (!result || (status != null && status !== 'completed')) return null;
-  const path = join(result, 'grade.json');
-  if (status !== 'completed' && !statSync(path, { throwIfNoEntry: false })) return null;
-  const id = verifyRecording(result);
-  if (recording_id != null && id !== recording_id) throw new Error(`recording ID mismatch for ${result}`);
-  return readBoundGrade(result, id, revision);
+  function onVerified(attempt, { recordingId, run, transcript }) {
+    const observation = { recordingId, telemetry: turnTelemetry(run, transcript, prices) };
+    observations.set(attempt, observation);
+    return observation;
+  }
+
+  function grade(attempt, revision = undefined) {
+    const { result, status, recording_id } = attempt;
+    if (status === 'completed' && !result) throw new Error('missing result for completed attempt');
+    if (!result || (status != null && status !== 'completed')) return null;
+    let observation = observations.get(attempt);
+    if (!observation?.recordingId) {
+      if (status !== 'completed' && !statSync(join(result, 'grade.json'), { throwIfNoEntry: false })) return null;
+      observation = onVerified(attempt, readVerifiedRecording(result));
+    }
+    const { recordingId } = observation;
+    if (recording_id != null && recordingId !== recording_id) throw new Error(`recording ID mismatch for ${result}`);
+    if (observation.grade === undefined || observation.revision !== revision) {
+      observation.grade = readBoundGrade(result, recordingId, revision);
+      observation.revision = revision;
+    }
+    return observation.grade;
+  }
+
+  function telemetry(attempt) {
+    if (!attempt?.result) return null;
+    if (!observations.has(attempt)) {
+      const exists = statSync(attempt.result, { throwIfNoEntry: false })?.isDirectory();
+      observations.set(attempt, { telemetry: exists ? readTelemetry(attempt.result, { prices }) : null });
+    }
+    return observations.get(attempt).telemetry;
+  }
+  return { onVerified, grade, telemetry };
 }
 
 function passCounts(grade) {
@@ -372,21 +425,16 @@ function numberField(baseline, treatment, comparable) {
   return { baseline: left, treatment: right, delta: Number.isFinite(delta) ? delta : null };
 }
 
-function costPerSuccess(attempts, prices, latestGrade) {
+function costPerSuccess(attempts, evidence, latestGrade) {
   let total = 0;
   let currency = null;
   let successes = 0;
   let missing = false;
   for (const attempt of attempts) {
-    const { result } = attempt;
-    const grade = attempt === attempts.at(-1) ? latestGrade : readGrade(attempt);
+    const grade = attempt === attempts.at(-1) ? latestGrade : evidence.grade(attempt);
     if (grade?.passed) successes += 1;
-    if (!resultReady(result)) {
-      missing = true;
-      continue;
-    }
-    const cost = readTelemetry(result, { prices }).cost;
-    if (cost.value == null || cost.entries) missing = true;
+    const cost = evidence.telemetry(attempt)?.cost;
+    if (cost?.value == null || cost.entries) missing = true;
     else if (currency && currency !== cost.currency) missing = true;
     else {
       currency = cost.currency;
@@ -410,25 +458,29 @@ function identity(cell, extra) {
   };
 }
 
-function pairOf(baseline, treatment, prices) {
+function pairOf(baseline, treatment, evidence) {
   const baselineAttempts = attemptsOf(baseline);
   const treatmentAttempts = attemptsOf(treatment);
   const baselineLatest = baselineAttempts.at(-1);
   const treatmentLatest = treatmentAttempts.at(-1);
-  const baselineGrade = baselineLatest && readGrade(baselineLatest, baseline.grader_fingerprint);
-  const treatmentGrade = treatmentLatest && readGrade(treatmentLatest, treatment.grader_fingerprint);
-  const baselineTelemetry = resultReady(baselineLatest?.result) ? readTelemetry(baselineLatest.result, { prices }) : null;
-  const treatmentTelemetry = resultReady(treatmentLatest?.result) ? readTelemetry(treatmentLatest.result, { prices }) : null;
-  const comparable = baselineGrade?.passed === true && treatmentGrade?.passed === true;
-  const baseChecks = checkMap(baselineGrade);
-  const treatChecks = checkMap(treatmentGrade);
+  const baselineGrade = baselineLatest && evidence.grade(baselineLatest, baseline.grader_fingerprint);
+  const treatmentGrade = treatmentLatest && evidence.grade(treatmentLatest, treatment.grader_fingerprint);
+  const baselineTelemetry = evidence.telemetry(baselineLatest);
+  const treatmentTelemetry = evidence.telemetry(treatmentLatest);
+  const graderMismatch = baselineGrade != null && treatmentGrade != null
+    && baselineGrade.grader_revision !== treatmentGrade.grader_revision;
+  const comparable = !graderMismatch && baselineGrade?.passed === true && treatmentGrade?.passed === true;
   const regressions = [];
   const improvements = [];
   const unmatchedChecks = [];
-  for (const id of new Set([...baseChecks.keys(), ...treatChecks.keys()])) {
-    if (!baseChecks.has(id) || !treatChecks.has(id)) unmatchedChecks.push(id);
-    else if (baseChecks.get(id) && !treatChecks.get(id)) regressions.push(id);
-    else if (!baseChecks.get(id) && treatChecks.get(id)) improvements.push(id);
+  if (!graderMismatch) {
+    const baseChecks = checkMap(baselineGrade);
+    const treatChecks = checkMap(treatmentGrade);
+    for (const id of new Set([...baseChecks.keys(), ...treatChecks.keys()])) {
+      if (!baseChecks.has(id) || !treatChecks.has(id)) unmatchedChecks.push(id);
+      else if (baseChecks.get(id) && !treatChecks.get(id)) regressions.push(id);
+      else if (!baseChecks.get(id) && treatChecks.get(id)) improvements.push(id);
+    }
   }
   const value = key => ({
     baseline: baselineTelemetry ? baselineTelemetry[key].value : null,
@@ -443,7 +495,8 @@ function pairOf(baseline, treatment, prices) {
     treatment_provenance: treatmentTelemetry?.cost.provenance ?? null,
   };
   return {
-    ...identity(treatment, { observation: true, comparable }),
+    ...identity(treatment, { observation: !graderMismatch, comparable }),
+    ...(graderMismatch ? { reason: 'grader_mismatch' } : {}),
     baseline: { mode: baseline.mode, ...passCounts(baselineGrade) },
     treatment: { mode: treatment.mode, ...passCounts(treatmentGrade) },
     regressions,
@@ -466,8 +519,8 @@ function pairOf(baseline, treatment, prices) {
         treatment_provenance: cost.treatment_provenance,
       },
     },
-    baseline_cost_per_success: costPerSuccess(baselineAttempts, prices, baselineGrade),
-    treatment_cost_per_success: costPerSuccess(treatmentAttempts, prices, treatmentGrade),
+    baseline_cost_per_success: costPerSuccess(baselineAttempts, evidence, baselineGrade),
+    treatment_cost_per_success: costPerSuccess(treatmentAttempts, evidence, treatmentGrade),
   };
 }
 
@@ -476,8 +529,9 @@ function pairOf(baseline, treatment, prices) {
 /** @typedef {Attempt & {case_id: string, configuration_id?: string|null, harness: string, model: string, repeat: number, mode: TrialMode, selected?: boolean, attempts?: Attempt[], grader_fingerprint?: string}} ComparisonCell */
 /**
  * Pair selected treatment cells with their absent baseline for the same case, configuration,
- * harness, model, and repeat. Quality counts exclude grader setup errors. Deltas are treatment
- * minus baseline and are available only when both current recordings pass. Historical attempts
+ * harness, model, and repeat. Quality counts exclude grader setup errors. Different grader
+ * revisions yield a grader_mismatch pair with individual results only. Effort deltas are treatment
+ * minus baseline and require both current recordings to pass the same grader. Historical attempts
  * contribute to cost per success, with costs combined only in the same currency.
  * @param {ComparisonCell[] | {cells: ComparisonCell[], result_root?: string}} manifest Cells with
  *   filesystem paths, or a manifest with paths scoped to `result_root`.
@@ -489,14 +543,19 @@ export function compareArms(manifest, options = {}) {
   const cells = Array.isArray(manifest) ? manifest : manifest?.cells;
   if (!Array.isArray(cells)) throw new Error('comparisons need a cell list');
   const resultRoot = Array.isArray(manifest) ? null : manifest?.result_root;
+  const selected = cells.filter(cell => cell.selected !== false);
+  const resolved = resultRoot == null ? selected : selected.map(cell => ({
+    ...cell,
+    result: localResultPath(resultRoot, cell.result),
+    attempts: cell.attempts?.map(attempt => ({ ...attempt, result: localResultPath(resultRoot, attempt.result) })),
+  }));
+  return compareSelected(resolved, attemptEvidence(options.prices));
+}
+
+/** Compare selected cells after the caller has resolved and checked result paths. */
+export function compareSelected(cells, evidence) {
   const groups = new Map();
-  for (const source of cells) {
-    if (source.selected === false) continue;
-    const cell = resultRoot == null ? source : {
-      ...source,
-      result: localResultPath(resultRoot, source.result),
-      attempts: source.attempts?.map(attempt => ({ ...attempt, result: localResultPath(resultRoot, attempt.result) })),
-    };
+  for (const cell of cells) {
     const key = JSON.stringify([cell.case_id, cell.configuration_id ?? null, cell.harness, cell.model, cell.repeat]);
     const group = groups.get(key) ?? [];
     group.push(cell);
@@ -525,38 +584,38 @@ export function compareArms(manifest, options = {}) {
       unmatched.push(identity(absent, { reason: 'no_treatment' }));
       continue;
     }
-    for (const treatment of treatments) pairs.push(pairOf(absent, treatment, options.prices));
+    for (const treatment of treatments) pairs.push(pairOf(absent, treatment, evidence));
   }
   return comparisonSummary(pairs, unmatched);
 }
 
-function comparisonSettings(cell) {
+function comparisonSettings(cell, evidence) {
   const attempt = cell.attempts.at(-1);
   if (attempt?.comparison_fingerprint) return attempt.comparison_fingerprint;
   if (attempt?.status !== 'completed') return null;
-  return readBoundGrade(attempt.result, attempt.recording_id, cell.grader_fingerprint)?.comparison_fingerprint;
+  return evidence.grade(attempt, cell.grader_fingerprint)?.comparison_fingerprint;
 }
 
 /**
  * Compare the same selected trials from two verified suite manifests.
  * @param {import('./suite.mjs').SuiteManifest} baseline Earlier revision.
  * @param {Iterable<import('./suite.mjs').SuiteCell>} cells Selected cells from the revised run.
- * @param {PriceTable} [prices] Rates for unreported costs.
+ * @param {ReturnType<typeof attemptEvidence>} evidence Verified measurements for this report.
  */
-export function compareRevisions(baseline, cells, prices) {
+export function compareRevisions(baseline, cells, evidence) {
   const previous = new Map(baseline.cells.filter(cell => cell.selected).map(cell => [cell.id, cell]));
   const pairs = [];
   for (const cell of cells) {
     const original = previous.get(cell.id);
     if (!original) throw new Error(`no baseline recording for ${cell.id}`);
     if (cell.execution_fingerprint !== original.execution_fingerprint) {
-      const settings = comparisonSettings(cell);
-      if (!settings || settings !== comparisonSettings(original)) {
+      const settings = comparisonSettings(cell, evidence);
+      if (!settings || settings !== comparisonSettings(original, evidence)) {
         throw new Error(`cannot verify matching trial settings for ${cell.id}. For older recordings, grade each revision with its original suite inputs.`);
       }
     }
     if (cell.grader_fingerprint !== original.grader_fingerprint) throw new Error(`different graders for ${cell.id}`);
-    pairs.push(pairOf(original, cell, prices));
+    pairs.push(pairOf(original, cell, evidence));
   }
   return comparisonSummary(pairs, []);
 }
