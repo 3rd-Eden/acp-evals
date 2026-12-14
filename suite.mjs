@@ -1,15 +1,22 @@
 import { sessionStrategy } from './session/persistence.mjs';
-import { suiteOptionsSchema, suiteSchema } from './schema.mjs';
+import { suiteOptionsSchema, suiteSchema, validateQualityModes } from './schema.mjs';
 import pLimit from 'p-limit';
-import { readBoundGrade, readJson, readSuiteResults, recordingContext, SUITE_WRITER_LOCK, verifyAttempt, writeSuiteResults } from './results.mjs';
-import { selectTrials } from './selection.mjs';
-import { createHash, randomBytes } from 'node:crypto';
-import client from 'acpx/package.json' with { type: 'json' };
-import { treeEntries, workspacePath, workspacePathsOverlap } from './workspace.mjs';
 import {
-  existsSync, mkdirSync, readFileSync, readlinkSync, statSync, unlinkSync, writeFileSync,
+  cellId, readBoundGrade, readJson, readSuiteResults, recordingContext, SUITE_WRITER_LOCK, suiteCounts,
+  verifyAttempt, writeSuiteResults,
+} from './results.mjs';
+import { selectTrials } from './selection.mjs';
+import { withFileLock } from '@openclaw/fs-safe/file-lock';
+import { withTempWorkspaceSync } from '@openclaw/fs-safe/temp';
+import { createHash, hash, randomBytes } from 'node:crypto';
+import client from 'acpx/package.json' with { type: 'json' };
+import { assertDeclaredInput, assertDisjointTargets, copyInstructions, explicitPrompt, treeEntries, workspacePath } from './workspace.mjs';
+import { fingerprint, readVerifiedRecording, workspaceSnapshot } from './recording.mjs';
+import {
+  existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 /** @typedef {import('zod').input<typeof suiteSchema>} SuiteDefinition */
@@ -64,13 +71,15 @@ import { isDeepStrictEqual } from 'node:util';
  * @property {'dry-run' | 'running' | 'complete' | 'partial' | 'interrupted'} suite_status
  * @property {string} result_root Absolute path of the suite directory.
  * @property {string} client_version
- * @property {ReturnType<typeof countsOf>} counts
+ * @property {ReturnType<typeof suiteCounts>} counts
  * @property {SuiteCell[]} cells
  * @property {{ phase: string, id: string | null, error: string }[]} observer_errors
  * @property {NonNullable<SuiteDefinition['gates']>} gates
  */
 
 const SCHEMA_VERSION = 1;
+const GRADING_POLICY_VERSION = 2;
+const INPUT_FINGERPRINT_VERSION = 2;
 const APPLICABLE = {
   agent: ['absent'],
   'agents-md': ['absent', 'present'],
@@ -79,11 +88,7 @@ const APPLICABLE = {
 const CLIENT_VERSION = client.version;
 const PLAN_WORKSPACE = resolve('/suite-workspace');
 
-function hashBytes(value) {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-function hashTree(root) {
+function legacyHashTree(root) {
   const hash = createHash('sha256');
   const siblings = Map.groupBy(treeEntries(root, { staged: true }), entry => dirname(entry.path));
   // Existing results fingerprint siblings in locale-sorted, depth-first order.
@@ -101,12 +106,23 @@ function hashTree(root) {
   return hash.digest('hex');
 }
 
-function fingerprint(value) {
-  return hashBytes(JSON.stringify(value));
+function fileInput(path) {
+  return { sha256: hash('sha256', readFileSync(path)), executable: Boolean(statSync(path).mode & 0o111) };
+}
+
+function inputFingerprint(source, kind = 'file', legacy = false) {
+  const skill = kind === 'skill';
+  if (legacy) return { sha256: skill ? legacyHashTree(source) : hash('sha256', readFileSync(source)) };
+  assertDeclaredInput(source);
+  return {
+    version: INPUT_FINGERPRINT_VERSION,
+    ...(skill ? { sha256: workspaceSnapshot(realpathSync(source), [], { staged: true }).workspaceHash } : fileInput(source)),
+    ...(lstatSync(source).isSymbolicLink() ? { link: readlinkSync(source) } : {}),
+  };
 }
 
 /**
- * Fingerprint a set of named checks by name and function source. Supply a
+ * Fingerprint the grading policy, check names and function source. Supply a
  * revision when captured values, imported helpers, or other grader inputs change.
  *
  * @param {SuiteChecks} checks Named checks for one case.
@@ -118,12 +134,7 @@ export function graderRevision(checks, revision) {
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, check]) => `${name}\n${check.toString()}`)
     .join('\n---\n');
-  return fingerprint({ revision: revision ?? null, body });
-}
-
-function explicitPrompt(prompt, destination) {
-  const entry = join(PLAN_WORKSPACE, destination, 'SKILL.md');
-  return `Use the skill at ${relative(PLAN_WORKSPACE, entry)}. ${prompt}`;
+  return fingerprint({ policy: GRADING_POLICY_VERSION, revision: revision ?? null, body });
 }
 
 function resolveKind(instructions, caseId) {
@@ -142,7 +153,7 @@ function fixtureRecords(fixtures) {
   return Object.entries(fixtures ?? {}).map(([destination, source]) => {
     const path = resolve(source);
     if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`missing fixture file: ${source}`);
-    return { destination, source: path, sha256: hashBytes(readFileSync(path)) };
+    return { destination, source: path, ...inputFingerprint(path) };
   }).sort((left, right) => left.destination.localeCompare(right.destination));
 }
 
@@ -152,11 +163,7 @@ function validateDestinations(fixtures, destination, modes) {
     const target = workspacePath(PLAN_WORKSPACE, destination);
     if (modes.some(mode => mode !== 'absent')) targets.push(target);
   }
-  for (const [index, target] of targets.entries()) {
-    if (targets.slice(0, index).some(prior => workspacePathsOverlap(target, prior))) {
-      throw new Error('staged paths overlap');
-    }
-  }
+  assertDisjointTargets(targets);
 }
 
 function prepareSuite(input) {
@@ -180,12 +187,14 @@ function prepareSuite(input) {
   return { ...suite, cases };
 }
 
-function expand(suite) {
+function expand(suite, legacy = false) {
   const cells = [];
   for (const item of suite.cases) {
+    const fixtures = item.fixtures.map(({ source, ...input }) => input);
+    const executionFixtures = legacy ? fixtures.map(({ destination, sha256 }) => ({ destination, sha256 })) : fixtures;
     const instructions = item.kind === 'agent' ? null : {
       destination: item.destination, kind: item.kind,
-      sha256: item.kind === 'skill' ? hashTree(item.source) : hashBytes(readFileSync(item.source)),
+      ...inputFingerprint(item.source, item.kind, legacy),
     };
     const grader = graderRevision(item.checks, suite.graderRevision);
     for (const config of suite.configurations) {
@@ -196,7 +205,7 @@ function expand(suite) {
             case_id: item.id,
             prompt: item.prompt,
             mode,
-            fixtures: item.fixtures.map(({ destination, sha256 }) => ({ destination, sha256 })),
+            fixtures: executionFixtures,
             instructions,
             model: config.model,
             harness: config.harness,
@@ -210,9 +219,10 @@ function expand(suite) {
           const strategy = sessionStrategy(config.harness, persistSession);
           const persistence = strategy === 'codex-ephemeral' ? { ephemeral_codex_session: true }
             : strategy === 'adapter-default' ? {} : { session_storage_request: strategy };
-          const comparison = { ...execution, instructions: instructions && { kind: instructions.kind, destination: instructions.destination } };
+          // Keep the verified fixture permissions when a legacy grade needs a comparison key.
+          const comparison = { ...execution, fixtures, instructions: instructions && { kind: instructions.kind, destination: instructions.destination } };
           cells.push({
-            id: `${item.id}__${config.id}__${mode}__r${repeat}`,
+            id: cellId(item.id, config.id, mode, repeat),
             case_id: item.id,
             configuration_id: config.id,
             harness: config.harness,
@@ -228,7 +238,7 @@ function expand(suite) {
             source: item.source,
             destination: item.destination,
             base_prompt: item.prompt,
-            prompt: mode === 'explicit' ? explicitPrompt(item.prompt, item.destination) : item.prompt,
+            prompt: mode === 'explicit' ? explicitPrompt(item.prompt, PLAN_WORKSPACE, item.destination) : item.prompt,
             fixtures: Object.fromEntries(item.fixtures.map(entry => [entry.destination, entry.source])),
             checks: item.checks,
             execution_fingerprint: fingerprint({ ...execution, ...persistence }),
@@ -259,15 +269,11 @@ function newRunId() {
   return `run-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${randomBytes(3).toString('hex')}`;
 }
 
-function attemptPath(resultRoot, runId, cell, attempt) {
-  return join(resultRoot, runId, cell.id, `attempt-${attempt}`);
-}
-
 function makeAttempt(resultRoot, runId, cell, attempt) {
   return {
     attempt,
     status: 'planned',
-    result: attemptPath(resultRoot, runId, cell, attempt),
+    result: join(resultRoot, runId, cell.id, `attempt-${attempt}`),
     execution_fingerprint: cell.execution_fingerprint,
     replay_fingerprint: cell.replay_fingerprint,
     comparison_fingerprint: cell.comparison_fingerprint,
@@ -275,14 +281,6 @@ function makeAttempt(resultRoot, runId, cell, attempt) {
     error: null,
     grade: null,
   };
-}
-
-function latest(cell) {
-  return cell.attempts[cell.attempts.length - 1] ?? null;
-}
-
-function readTerminal(attempt) {
-  return readJson(join(attempt.result, 'run.json'));
 }
 
 function classify(record, suiteInterrupted) {
@@ -296,12 +294,12 @@ function classify(record, suiteInterrupted) {
 }
 
 function reconcile(cell, suiteInterrupted, resultRoot, runId, suiteId) {
-  const current = latest(cell);
+  const current = cell.attempts.at(-1);
   if (!current) {
     cell.attempts.push(makeAttempt(resultRoot, runId, cell, 1));
     return;
   }
-  const record = readTerminal(current);
+  const record = readJson(join(current.result, 'run.json'));
   if (!record) {
     if (current.status === 'running') current.status = 'interrupted';
   } else {
@@ -310,7 +308,7 @@ function reconcile(cell, suiteInterrupted, resultRoot, runId, suiteId) {
     current.status = classify(record, suiteInterrupted || current.status === 'interrupted');
     if (current.status === 'completed') {
       current.recording_id = verifyAttempt({ suite_id: suiteId, run_id: runId }, cell, current,
-        current.execution_fingerprint === cell.execution_fingerprint);
+        current.execution_fingerprint === cell.execution_fingerprint).recordingId;
     }
   }
   if (current.execution_fingerprint !== cell.execution_fingerprint && current.status !== 'planned') {
@@ -328,18 +326,6 @@ function reconcile(cell, suiteInterrupted, resultRoot, runId, suiteId) {
   }
 }
 
-function countsOf(cells, skipped) {
-  const status = cells.map(cell => latest(cell)?.status ?? 'planned');
-  return {
-    planned: cells.length,
-    completed: status.filter(item => item === 'completed').length,
-    failed: status.filter(item => item === 'failed').length,
-    cancelled: status.filter(item => item === 'cancelled').length,
-    skipped,
-    interrupted: status.filter(item => item === 'interrupted').length,
-  };
-}
-
 /** @returns {SuiteManifest} */
 function publish(manifest) {
   return {
@@ -349,9 +335,9 @@ function publish(manifest) {
     suite_status: manifest.suite_status,
     result_root: manifest.result_root,
     client_version: manifest.client_version,
-    counts: countsOf(manifest.cells, manifest.skipped),
+    counts: suiteCounts(manifest.cells, manifest.skipped),
     cells: manifest.cells.map(cell => {
-      const current = latest(cell);
+      const current = cell.attempts.at(-1);
       return {
         id: cell.id,
         case_id: cell.case_id,
@@ -380,7 +366,9 @@ function publish(manifest) {
 }
 
 function writeManifest(manifest) {
-  writeSuiteResults(manifest.result_root, publish(manifest));
+  const saved = publish(manifest);
+  writeSuiteResults(manifest.result_root, saved);
+  return saved;
 }
 
 /**
@@ -391,19 +379,18 @@ function writeManifest(manifest) {
  * @returns {Promise<Result | Final>}
  */
 async function withResultsWriter(root, write, finalize) {
-  const lock = join(root, SUITE_WRITER_LOCK);
+  if (!existsSync(root)) throw new Error(`missing suite results ${root}`);
+  const lockPath = join(root, SUITE_WRITER_LOCK);
   try {
-    writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
+    return await withFileLock(join(root, 'suite.json'), {
+      lockPath, payload: () => ({ pid: process.pid }), retry: { retries: 0 }, staleRecovery: 'fail-closed',
+    }, async () => {
+      const result = await write();
+      return finalize ? finalize(result) : result;
+    });
   } catch (error) {
-    if (error.code === 'ENOENT') throw new Error(`missing suite results ${root}`, { cause: error });
-    if (error.code !== 'EEXIST') throw error;
-    throw new Error(`suite results already have a writer at ${root}. If that process exited, remove ${lock} after checking its PID.`, { cause: error });
-  }
-  try {
-    const result = await write();
-    return finalize ? await finalize(result) : result;
-  } finally {
-    unlinkSync(lock);
+    if (error?.code !== 'file_lock_timeout') throw error;
+    throw new Error(`suite results already have a writer at ${root}. If that process exited, remove ${lockPath} after checking its PID.`, { cause: error });
   }
 }
 
@@ -427,21 +414,17 @@ function emit(manifest, observer, event) {
 
 function finishSuite(manifest, options, status) {
   manifest.suite_status = status;
-  writeManifest(manifest);
+  const saved = writeManifest(manifest);
   if (emit(manifest, options.observer, {
-    type: 'suite', phase: 'finished', suite_status: status, counts: countsOf(manifest.cells, manifest.skipped),
-  })) writeManifest(manifest);
-  return publish(manifest);
-}
-
-function validateOptions(input) {
-  const options = suiteOptionsSchema.parse(input);
-  return { ...options, resultRoot: resolve(options.resultRoot) };
+    type: 'suite', phase: 'finished', suite_status: status, counts: { ...saved.counts },
+  })) return writeManifest(manifest);
+  return saved;
 }
 
 function build(suite, options) {
   const validated = prepareSuite(suite);
   const cells = expand(validated);
+  validateQualityModes(validated.gates.quality, cells);
   const selected = selectTrials(cells, options.filter);
   return { validated, cells, selected, skipped: cells.length - selected.length };
 }
@@ -456,7 +439,7 @@ function build(suite, options) {
  * @throws {Error} Invalid definition, options, or declared inputs, or an empty filter match.
  */
 export function planSuite(suite, options) {
-  const resolved = validateOptions(options);
+  const resolved = suiteOptionsSchema.parse(options);
   const { validated, selected, skipped } = build(suite, resolved);
   const manifest = {
     schema_version: SCHEMA_VERSION,
@@ -489,7 +472,7 @@ function restoreAttempts(cell, prior) {
 }
 
 function trialEvent(cell, phase, extra = {}) {
-  const current = latest(cell);
+  const current = cell.attempts.at(-1);
   const failed = (current?.grade?.assertions ?? []).filter(assertion => assertion.outcome && assertion.outcome !== 'passed');
   return {
     type: 'trial',
@@ -510,7 +493,7 @@ function trialEvent(cell, phase, extra = {}) {
   };
 }
 
-async function gradeAttempt(attempt, planned) {
+async function gradeAttempt(manifest, attempt, planned) {
   const { gradeTrial } = await import('./index.mjs');
   let comparisonFingerprint;
   if (!attempt.comparison_fingerprint) {
@@ -519,22 +502,19 @@ async function gradeAttempt(attempt, planned) {
   }
   return gradeTrial(attempt.result, planned.checks, {
     revision: planned.grader_revision,
+    recordingContext: recordingContext(manifest, planned, attempt),
     comparisonFingerprint,
   });
 }
 
 async function gradeCompleted(manifest, cell, observer) {
-  const current = latest(cell);
-  if (current.status !== 'completed') {
-    emit(manifest, observer, trialEvent(cell, 'reused'));
-    return;
-  }
-  current.grade = await gradeAttempt(current, cell);
+  const current = cell.attempts.at(-1);
+  if (current.status === 'completed') current.grade = await gradeAttempt(manifest, current, cell);
   emit(manifest, observer, trialEvent(cell, 'reused'));
 }
 
 async function runCell(manifest, cell, options) {
-  const current = latest(cell);
+  const current = cell.attempts.at(-1);
   current.status = 'running';
   writeManifest(manifest);
   emit(manifest, options.observer, trialEvent(cell, 'started', { status: 'running' }));
@@ -563,8 +543,8 @@ async function runCell(manifest, cell, options) {
     current.error = record.error;
     current.status = classify(record, options.signal?.aborted);
     if (current.status === 'completed') {
-      current.recording_id = verifyAttempt(manifest, cell, current);
-      current.grade = await gradeAttempt(current, cell);
+      current.recording_id = verifyAttempt(manifest, cell, current).recordingId;
+      current.grade = await gradeAttempt(manifest, current, cell);
     }
   } catch (error) {
     current.status = 'failed';
@@ -610,13 +590,13 @@ async function schedule(manifest, queue, options) {
  * failures appear in the manifest.
  */
 export async function runSuite(suite, options) {
+  if (options?.dryRun === true) return planSuite(suite, options);
   return runSuiteWithFinalizer(suite, options);
 }
 
 /** @internal Run with the writer lock held through publication of a derived CLI report. */
 export async function runSuiteWithFinalizer(suite, options, finalize) {
-  const resolved = validateOptions(options);
-  if (resolved.dryRun) return planSuite(suite, resolved);
+  const resolved = suiteOptionsSchema.parse(options);
   const planned = build(suite, resolved);
   mkdirSync(resolved.resultRoot, { recursive: true });
   return withResultsWriter(resolved.resultRoot, () => runPlannedSuite(planned, resolved), finalize);
@@ -657,14 +637,14 @@ async function runPlannedSuite({ validated, cells, selected, skipped }, resolved
   const queue = [];
   for (const cell of cells) {
     if (!selectedIds.has(cell.id)) continue;
-    if (latest(cell).status === 'planned') queue.push(cell);
+    if (cell.attempts.at(-1).status === 'planned') queue.push(cell);
     else await gradeCompleted(manifest, cell, resolved.observer);
   }
   writeManifest(manifest);
   await schedule(manifest, queue, resolved);
-  const selectedUnfinished = selected.some(cell => ['planned', 'running'].includes(latest(cell).status));
+  const selectedUnfinished = selected.some(cell => ['planned', 'running'].includes(cell.attempts.at(-1).status));
   const settled = new Set(['completed', 'failed', 'cancelled']);
-  const allSettled = cells.every(cell => settled.has(latest(cell).status));
+  const allSettled = cells.every(cell => settled.has(cell.attempts.at(-1).status));
   const status = resolved.signal?.aborted || selectedUnfinished ? 'interrupted' : allSettled ? 'complete' : 'partial';
   return finishSuite(manifest, resolved, status);
 }
@@ -679,35 +659,81 @@ async function runPlannedSuite({ validated, cells, selected, skipped }, resolved
  * Optional report writer invoked before releasing the lock.
  */
 export async function gradeSuiteResults(suite, { resultRoot, filter }, finalize) {
-  const resolved = validateOptions({ resultRoot, filter });
+  const resolved = suiteOptionsSchema.parse({ resultRoot, filter });
   const planned = build(suite, resolved);
   return withResultsWriter(resolved.resultRoot, () => gradePlannedSuite(planned, resolved), finalize);
+}
+
+// A legacy digest omits execute bits and directories. Check the final copy of
+// each staged input. Never follow a link at or above a saved destination.
+function verifyLegacyInputs(manifest, cell, planned) {
+  const attempt = cell.attempts.at(-1);
+  const mismatch = destination => {
+    throw new Error(`Cannot verify legacy input ${destination} for ${cell.id}. Restore the original inputs or record a new attempt.`);
+  };
+  if (attempt.status !== 'completed') mismatch('workspace');
+  const { recordingId, emptyDirectories } = readVerifiedRecording(attempt.result, recordingContext(manifest, cell, attempt));
+  if (recordingId !== attempt.recording_id) throw new Error(`recording ID mismatch for ${cell.id}`);
+  const workspace = join(attempt.result, 'workspace');
+  function check(destination, source, skill = false) {
+    const target = workspacePath(workspace, destination);
+    const parts = relative(workspace, target).split(sep);
+    let path = workspace;
+    for (const part of parts) {
+      path = join(path, part);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      const directory = path !== target || skill;
+      if (directory ? !stat?.isDirectory() : !stat?.isFile()) mismatch(destination);
+    }
+    if (!skill) {
+      if (!isDeepStrictEqual(fileInput(source), fileInput(target))) mismatch(destination);
+      return;
+    }
+    // Checkout can omit empty directories. The recording still covers them.
+    const prefix = parts.join('/') + '/';
+    const empty = emptyDirectories.filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length));
+    const saved = workspaceSnapshot(target, empty).workspaceHash;
+    withTempWorkspaceSync({ rootDir: tmpdir(), prefix: 'acp-legacy-' }, ({ dir }) => {
+      const copy = join(dir, 'skill');
+      copyInstructions(source, copy);
+      if (workspaceSnapshot(copy).workspaceHash !== saved) mismatch(destination);
+    });
+  }
+  for (const [destination, source] of Object.entries(planned.fixtures)) check(destination, source);
+  if (planned.mode !== 'absent') check(planned.destination, planned.source, planned.kind === 'skill');
 }
 
 async function gradePlannedSuite({ validated, selected }, resolved) {
   const manifest = readSuiteResults(resolved.resultRoot);
   if (manifest.suite_id !== validated.id) throw new Error(`result root belongs to suite ${manifest.suite_id}`);
+  validateQualityModes(validated.gates.quality, manifest.cells);
   const saved = new Map(manifest.cells.map(cell => [cell.id, cell]));
   const chosen = selectTrials(manifest.cells, resolved.filter);
   const expected = new Set(selected.map(cell => cell.id));
   for (const cell of chosen) {
     if (!expected.has(cell.id)) throw new Error(`unexpected recorded cell ${cell.id}`);
   }
-  for (const planned of selected) {
-    const cell = saved.get(planned.id);
-    if (!cell || !cell.selected) throw new Error(`missing selected recording for ${planned.id}`);
+  let legacy;
+  const grades = [];
+  for (const plan of selected) {
+    const cell = saved.get(plan.id);
+    if (!cell || !cell.selected) throw new Error(`missing selected recording for ${plan.id}`);
+    const useLegacy = cell.replay_fingerprint !== plan.replay_fingerprint;
+    if (useLegacy) legacy ??= new Map(expand(validated, true).map(item => [item.id, item]));
+    const planned = useLegacy ? legacy.get(cell.id) : plan;
     if (['case_id', 'configuration_id', 'mode', 'repeat', 'harness', 'model', 'prompt', 'base_prompt', 'replay_fingerprint']
       .some(key => cell[key] !== planned[key]) || !isDeepStrictEqual(cell.allowed_tools, planned.allowedTools ?? null)) {
-      throw new Error(`recording does not match the current suite plan for ${planned.id}`);
+      throw new Error(`recording does not match the current suite plan for ${planned.id}. Restore the original inputs or record a new attempt.`);
     }
+    if (useLegacy) verifyLegacyInputs(manifest, cell, planned);
     const current = cell.attempts.at(-1);
-    if (current.status === 'completed') readBoundGrade(current.result, current.recording_id);
+    if (current.status === 'completed') {
+      readBoundGrade(current.result, current.recording_id);
+      grades.push({ cell, current, planned });
+    }
   }
-  for (const planned of selected) {
-    const cell = saved.get(planned.id);
-    const current = cell.attempts.at(-1);
-    if (current.status !== 'completed') continue;
-    current.grade = await gradeAttempt(current, planned);
+  for (const { cell, current, planned } of grades) {
+    current.grade = await gradeAttempt(manifest, current, planned);
     cell.grader_revision = planned.grader_revision;
     cell.grader_fingerprint = planned.grader_fingerprint;
   }

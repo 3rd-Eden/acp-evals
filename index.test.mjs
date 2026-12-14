@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { decodeTranscript } from 'sumo/transcript/acp';
 import { hole } from 'melusine';
 import { gradeTrial, inspectGrade, parseEventChunks, runTrial, SetupError } from './index.mjs';
-import { captureTrial } from './test-support/capture.mjs';
+import mockEnv from 'mocked-env';
+import { waitUntil } from 'sumo/util';
+import { captureTrial, localAgent, peerDefaults } from './test-support/capture.mjs';
 
 test('stage a policy or skill and report adapter failures separately from scores', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trial-test-'));
@@ -60,8 +64,13 @@ test('grade explicit scorer verdicts and preserve setup and assertion outcomes',
   const result = await captureTrial({ root, name: 'result', files: { answer: '42' } });
   const report = await gradeTrial(result, {
     verdict: async () => ({ ok: false, message: 'missing receipt' }),
+    negative: () => ({ pass: false, message: 'wrong format' }),
     boolean: () => false,
+    assertion: () => assert.fail('wrong answer'),
     exception: () => { throw new Error('ordinary check error'); },
+    rejected: async () => { throw new TypeError('broken helper'); },
+    reason: () => Promise.reject('missing dependency'),
+    blank: () => { throw new Error(); },
     setup: () => { throw new SetupError('missing fixture'); },
     gap: () => hole('missing evidence'),
     invalid: () => ({ ok: true, pass: true }),
@@ -71,13 +80,42 @@ test('grade explicit scorer verdicts and preserve setup and assertion outcomes',
   assert.equal(report.passed, false);
   assert.deepEqual(report.assertions.map(({ name, passed, outcome, diagnostic }) => [name, passed, outcome, diagnostic]), [
     ['verdict', false, 'failed', 'missing receipt'],
+    ['negative', false, 'failed', 'wrong format'],
     ['boolean', false, 'failed', 'assertion returned false'],
-    ['exception', false, 'failed', 'ordinary check error'],
+    ['assertion', false, 'failed', 'wrong answer'],
+    ['exception', false, 'setup', 'ordinary check error'],
+    ['rejected', false, 'setup', 'broken helper'],
+    ['reason', false, 'setup', 'missing dependency'],
+    ['blank', false, 'setup', 'Grader error without a message'],
     ['setup', false, 'setup', 'missing fixture'],
     ['gap', false, 'setup', 'missing evidence'],
     ['invalid', false, 'setup', 'scorer returned an invalid result: `ok` must be a boolean and used without `pass` or `score`'],
     ['later', true, 'passed', null],
   ]);
+});
+
+test('example checks distinguish missing agent files from missing grader inputs', async t => {
+  const { agentCase } = await import('./examples/agent-task.eval.mjs');
+  const { checks: authoring } = await import('./examples/authoring.eval.mjs');
+  const { checks: release } = await import('./examples/release.eval.mjs');
+  const { nearbyCase, skillCase } = await import('./examples/skill.eval.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'grade-examples-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const result = await captureTrial({
+    root, name: 'result', directories: ['order.txt'],
+    files: { '.agents': 'not a directory', 'input.csv': readFileSync(skillCase.fixtures['input.csv'], 'utf8') },
+  });
+  const { assertions } = await gradeTrial(result, {
+    ...agentCase.checks, ...authoring, ...release, ...skillCase.checks, ...nearbyCase.checks,
+    fixture: () => readFileSync(join(root, 'missing-grader-fixture.txt'), 'utf8'),
+  });
+  const outputs = ['order.txt', '.agents/skills/release/SKILL.md', 'release.txt', 'summary.txt', 'headers.txt'];
+  for (const file of outputs) {
+    assert.ok(assertions.some(item => item.outcome === 'failed' && item.diagnostic === `Expected a file at ${file}`), file);
+  }
+  const fixture = assertions.find(item => item.name === 'fixture');
+  assert.equal(fixture.outcome, 'setup');
+  assert.match(fixture.diagnostic, /ENOENT.*missing-grader-fixture/);
 });
 
 test('grade disposable copies preserve safe relative links and reject links out of the workspace', async t => {
@@ -148,7 +186,11 @@ test('saved grades require intact prompt, transcript, workspace, and recording i
   const saved = JSON.parse(grade);
   writeFileSync(firstGrade, JSON.stringify({ ...saved, schema_version: 0 }));
   assert.equal(inspectGrade(first, checks).stale, true);
-  writeFileSync(firstGrade, JSON.stringify({ ...saved, grader_revision: 'prior-grader' }));
+  // The earlier policy hashed only the caller's revision and the check source.
+  const prior = createHash('sha256').update(JSON.stringify({ revision: null, body: `answer\n${checks.answer}` })).digest('hex');
+  writeFileSync(firstGrade, JSON.stringify({
+    ...saved, grader_revision: prior, assertions: [{ ...saved.assertions[0], grader_revision: prior }],
+  }));
   assert.equal(inspectGrade(first, checks).stale, true);
   writeFileSync(firstGrade, JSON.stringify({ ...saved, assertions: [] }));
   assert.throws(() => inspectGrade(first, checks), /invalid grade/);
@@ -193,37 +235,18 @@ test('installed ACP client negotiates a stdio session, produces an artifact and 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const mode of ['absent', 'present']) {
     const result = join(dir, mode);
-    const agentCommand = [process.execPath, join(import.meta.dirname, 'test-support/local-agent.mjs')].map(JSON.stringify).join(' ');
-    const run = await runTrial({ ...releaseCase, mode, result, model: 'fixture', harness: 'fixture', agentCommand });
+    const run = await runTrial({ ...releaseCase, mode, result, model: 'fixture', harness: 'fixture', agentCommand: localAgent });
     assert.equal(run.process_exit, 0, readFileSync(join(result, 'events.jsonl'), 'utf8') + readFileSync(join(result, 'stderr.txt'), 'utf8'));
     assert.equal(run.schema_version, 1);
     assert.equal(run.terminal_status, 'completed');
     assert.equal(run.model_requested, 'fixture');
     assert.equal(run.stop_reason, 'end_turn');
-    const created = readFileSync(join(result, 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    const created = decodeTranscript(readFileSync(join(result, 'events.jsonl'), 'utf8')).events.map(({ value }) => value)
       .find(event => event.result?.models?.currentModelId);
     assert.equal(run.model_confirmed, created.result.models.currentModelId);
     assert.equal((await gradeTrial(result, checks)).passed, mode === 'present');
   }
 });
-
-function localAgent() {
-  return [process.execPath, join(import.meta.dirname, 'test-support/local-agent.mjs')].map(JSON.stringify).join(' ');
-}
-
-function useEnv(t, values) {
-  const prior = new Map(Object.keys(values).map(key => [key, process.env[key]]));
-  for (const [key, value] of Object.entries(values)) {
-    if (value == null) delete process.env[key];
-    else process.env[key] = value;
-  }
-  t.after(() => {
-    for (const [key, value] of prior) {
-      if (value == null) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-}
 
 function pidAlive(pid) {
   try {
@@ -233,14 +256,6 @@ function pidAlive(pid) {
     if (error.code === 'ESRCH') return false;
     throw error;
   }
-}
-
-async function becameDead(pid) {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (!pidAlive(pid)) return true;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  return false;
 }
 
 test('parser keeps facts across split lines and an incomplete trailing record', () => {
@@ -285,14 +300,18 @@ test('parser keeps peer request IDs distinct and tracks model updates before pro
     { id: 1, method: 'session/new' },
     { id: 1, result: { sessionId: 'session', models: { currentModelId: 'initial' } } },
     { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'config_option_update', configOptions } } },
-    { id: 2, method: 'session/prompt' },
+    { id: 2, method: 'session/prompt', params: { sessionId: 'session' }, direction: 'client' },
     { id: '2', method: 'fs/read_text_file' },
-    { id: 2, method: 'fs/read_text_file' },
-    { id: 2, result: { content: '' } },
-    { id: 2, result: { stopReason: 'end_turn' } },
+    { id: 2, method: 'fs/read_text_file', direction: 'agent' },
+    { id: 2, result: { content: '' }, direction: 'client' },
+    { id: 2, result: { stopReason: 'end_turn' }, direction: 'agent' },
     { id: '2', result: { content: '' } },
   ];
-  const result = parseEventChunks([events.map(event => JSON.stringify({ jsonrpc: '2.0', ...event })).join('\n')]);
+  const parse = messages => parseEventChunks([messages.map(event => JSON.stringify({ jsonrpc: '2.0', ...event })).join('\n')]);
+  const ambiguous = parse(events.map(({ direction, ...event }) => event));
+  assert.equal(ambiguous.saw_prompt, false);
+  assert.equal(ambiguous.stop_reason, null);
+  const result = parse(events);
   assert.equal(result.model_confirmed, 'configured');
   assert.equal(result.stop_reason, 'end_turn');
   assert.equal(result.saw_prompt, true);
@@ -367,25 +386,21 @@ test('async sessions overlap, and cancelling one lets the other complete', { tim
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const barrier = join(dir, 'barrier');
   const release = join(dir, 'release');
-  useEnv(t, {
+  t.after(mockEnv({
+    ...peerDefaults,
     ACP_EVAL_MODE: 'delay',
     ACP_EVAL_BARRIER: barrier,
     ACP_EVAL_BARRIER_COUNT: '2',
     ACP_EVAL_HOLD: '1',
     ACP_EVAL_RELEASE: release,
-    ACP_EVAL_PIDS: null,
-  });
+  }));
   const { releaseCase, checks } = await import('./examples/release.eval.mjs');
   const controller = new AbortController();
-  const base = { ...releaseCase, model: 'fixture', harness: 'fixture', agentCommand: localAgent() };
+  const base = { ...releaseCase, model: 'fixture', harness: 'fixture', agentCommand: localAgent };
   const shared = { ...base, mode: 'present', timeoutMs: 12_000 };
   const cancelling = runTrial({ ...shared, result: join(dir, 'cancel'), signal: controller.signal });
   const finishing = runTrial({ ...shared, result: join(dir, 'finish') });
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline && !(existsSync(barrier) && readdirSync(barrier).length >= 2)) {
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.ok(existsSync(barrier) && readdirSync(barrier).length >= 2, 'both prompts were in flight');
+  await waitUntil(() => existsSync(barrier) && readdirSync(barrier).length >= 2, { timeoutMs: 10_000 });
   controller.abort();
   const cancelled = await cancelling;
   writeFileSync(release, 'go');
@@ -398,7 +413,7 @@ test('async sessions overlap, and cancelling one lets the other complete', { tim
   assert.equal(finished.process_exit, 0);
   assert.equal(finished.terminal_status, 'completed');
   assert.equal(finished.stop_reason, 'end_turn');
-  const created = readFileSync(join(dir, 'finish', 'events.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const created = decodeTranscript(readFileSync(join(dir, 'finish', 'events.jsonl'), 'utf8')).events.map(({ value }) => value)
     .find(event => event.result?.models?.currentModelId);
   assert.equal(finished.model_confirmed, created.result.models.currentModelId);
   assert.equal((await gradeTrial(join(dir, 'finish'), checks)).passed, true);
@@ -411,61 +426,78 @@ test('an already-aborted trial never starts an adapter', async t => {
   const stub = join(dir, 'mark-spawn.mjs');
   writeFileSync(stub, `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'started');\n`);
   chmodSync(stub, 0o755);
-  const controller = new AbortController();
-  controller.abort();
   const result = join(dir, 'result');
-  const run = await runTrial({
+  const options = {
     task: 'abort', prompt: 'Task', result, mode: 'absent', model: 'offline', harness: 'fixture',
-    acpx: stub, signal: controller.signal,
-  });
+    acpx: stub, signal: AbortSignal.abort(), timeoutMs: 1.5,
+  };
+  const run = await runTrial(options);
   assert.equal(existsSync(marker), false);
   assert.equal(run.terminal_status, 'cancelled');
   assert.match(readFileSync(join(result, 'stderr.txt'), 'utf8'), /cancelled/);
   await assert.rejects(gradeTrial(result, { fine: () => true }), /did not complete/);
 
   const invalid = join(dir, 'invalid');
-  await assert.rejects(runTrial({
-    task: 'abort', prompt: 'Task', result: invalid, mode: 'absent', model: 'offline', harness: 'fixture',
-    acpx: stub, signal: { aborted: false },
-  }), /signal must be an AbortSignal/);
+  await assert.rejects(runTrial({ ...options, result: invalid, signal: { aborted: false } }), /signal must be an AbortSignal/);
+  await assert.rejects(runTrial({ ...options, result: invalid, timeoutMs: 0 }), /timeoutMs/);
   assert.equal(existsSync(invalid), false);
   assert.equal(existsSync(marker), false);
 });
 
-test('timeout cleans the hung peer tree and leaves an unrelated process', { timeout: 20_000 }, async t => {
+test('timeout stops a detached child that ignores SIGTERM and leaves an unrelated process alive', { timeout: 20_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trial-timeout-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pids = join(dir, 'pids.txt');
-  useEnv(t, {
+  t.after(mockEnv({
+    ...peerDefaults,
     ACP_EVAL_MODE: 'delay',
-    ACP_EVAL_BARRIER: null,
     ACP_EVAL_HOLD: '1',
     ACP_EVAL_RELEASE: join(dir, 'never'),
     ACP_EVAL_PIDS: pids,
-  });
+    ACP_EVAL_DETACHED: '1',
+  }));
   const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   t.after(() => { if (pidAlive(bystander.pid)) bystander.kill('SIGKILL'); });
   const result = join(dir, 'hung');
   const run = await runTrial({
     task: 'hang', prompt: 'wait', result, mode: 'absent', model: 'fixture', harness: 'fixture',
-    agentCommand: localAgent(), timeoutMs: 4_000,
+    agentCommand: localAgent, timeoutMs: 4_000,
   });
   assert.equal(run.terminal_status, 'cancelled');
   assert.equal(run.process_exit, 124);
   assert.match(`${run.error}\n${readFileSync(join(result, 'stderr.txt'), 'utf8')}`, /timed out after 4000ms/);
   await assert.rejects(gradeTrial(result, { fine: () => true }), /did not complete/);
   const [agentPid, childPid] = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
-  assert.equal(await becameDead(agentPid), true, `agent ${agentPid} still running`);
-  assert.equal(await becameDead(childPid), true, `child ${childPid} still running`);
+  await waitUntil(() => !pidAlive(agentPid) && !pidAlive(childPid), { timeoutMs: 1_000, intervalMs: 50 });
   assert.equal(pidAlive(bystander.pid), true);
+});
+
+test('cancellation cleans the owned process group when ps is unavailable', { skip: process.platform === 'win32' }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'trial-no-ps-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pids = join(root, 'pids');
+  t.after(mockEnv({ ...peerDefaults, ACP_EVAL_MODE: 'delay', ACP_EVAL_HOLD: '1',
+    ACP_EVAL_RELEASE: join(root, 'never'), ACP_EVAL_PIDS: pids }));
+  const controller = new AbortController();
+  const running = runTrial({ task: 'abort', prompt: 'Task', result: join(root, 'result'),
+    harness: 'fixture', mode: 'absent', model: 'fixture', signal: controller.signal,
+    agentCommand: localAgent, timeoutMs: 8_000 });
+  await waitUntil(() => existsSync(pids) && readFileSync(pids, 'utf8').trim(), { timeoutMs: 6_000 });
+  const [agent, child] = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
+  t.after(mockEnv({ PATH: root }));
+  controller.abort();
+  const record = await running;
+  assert.equal(record.process_exit, 130);
+  assert.equal(record.terminal_status, 'cancelled');
+  await waitUntil(() => !pidAlive(agent) && !pidAlive(child), { timeoutMs: 1_000 });
 });
 
 test('failed initialize, truncated output, a missing executable, and a reused directory are not gradable', { timeout: 20_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'trial-failures-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const base = { task: 'case', prompt: 'Task', model: 'fixture', harness: 'fixture', agentCommand: localAgent() };
+  const base = { task: 'case', prompt: 'Task', model: 'fixture', harness: 'fixture', agentCommand: localAgent };
 
-  useEnv(t, { ACP_EVAL_MODE: 'error', ACP_EVAL_HOLD: null, ACP_EVAL_BARRIER: null, ACP_EVAL_PIDS: null });
+  t.after(mockEnv({ ...peerDefaults, ACP_EVAL_MODE: 'error' }));
   const initResult = join(dir, 'init');
   const initRun = await runTrial({ ...base, mode: 'absent', result: initResult, timeoutMs: 8_000 });
   assert.equal(initRun.terminal_status, 'failed');
@@ -509,11 +541,11 @@ test('failed initialize, truncated output, a missing executable, and a reused di
 test('a successful prompt response without observed ACP activity remains ungradable', async t => {
   const root = mkdtempSync(join(tmpdir(), 'trial-empty-turn-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  useEnv(t, { ACP_EVAL_MODE: 'no-activity', ACP_EVAL_READ_EVIDENCE: null });
+  t.after(mockEnv({ ...peerDefaults, ACP_EVAL_MODE: 'no-activity' }));
   const result = join(root, 'trial');
   const run = await runTrial({
     task: 'empty-turn', prompt: 'Run a framework test turn.', result, model: 'fixture',
-    harness: 'fixture', mode: 'absent', agentCommand: localAgent(),
+    harness: 'fixture', mode: 'absent', agentCommand: localAgent,
   });
   assert.equal(run.transport_exit, 0);
   assert.equal(run.process_exit, 1);
@@ -529,10 +561,10 @@ test('trial hides the case path and rejects observable reads of evaluator eviden
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const evidence = join(root, 'suite.json');
   writeFileSync(evidence, '{"private":"oracle"}');
-  useEnv(t, { ACP_EVAL_READ_EVIDENCE: evidence });
+  t.after(mockEnv({ ...peerDefaults, ACP_EVAL_READ_EVIDENCE: evidence }));
   const result = join(root, 'named-treatment');
   const run = await runTrial({ task: 'case', prompt: 'Prepare release.txt', mode: 'absent',
-    result, evidenceRoot: root, model: 'fixture', harness: 'fixture', agentCommand: localAgent() });
+    result, evidenceRoot: root, model: 'fixture', harness: 'fixture', agentCommand: localAgent });
   assert.equal(run.terminal_status, 'failed');
   assert.match(run.error, /accessed evaluator results at transcript line/);
   assert.equal(existsSync(run.workspace_path), false);

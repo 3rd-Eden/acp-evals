@@ -1,5 +1,6 @@
 import { constants, lstatSync, readFileSync } from 'node:fs';
-import { cp, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { withTempWorkspace } from '@openclaw/fs-safe/temp';
+import { cp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildReport } from './report.mjs';
@@ -28,8 +29,7 @@ export async function replaySuite(suite, options) {
   assertIdle();
   readSuiteResults(source);
   const snapshot = readFileSync(manifest);
-  const copy = await mkdtemp(join(tmpdir(), 'acp-replay-'));
-  try {
+  return withTempWorkspace({ rootDir: tmpdir(), prefix: 'acp-replay-' }, async ({ dir: copy }) => {
     await cp(source, copy, {
       recursive: true,
       verbatimSymlinks: true,
@@ -42,7 +42,5 @@ export async function replaySuite(suite, options) {
     }
     await gradeSuiteResults(suite, { resultRoot: copy, filter });
     return buildReport(copy, { filter, prices });
-  } finally {
-    await rm(copy, { recursive: true, force: true });
-  }
+  });
 }

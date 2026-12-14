@@ -1,6 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { tempWorkspaceSync } from '@openclaw/fs-safe/temp';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { onExit } from 'signal-exit';
 import { hasGeminiKeyAuth, privateProfiles } from './profiles.mjs';
 
@@ -40,13 +39,12 @@ export async function withSessionEnv(harness, persistSession, run) {
   if (!prepare) {
     return run(sessionEnv(harness, persistSession));
   }
-  const directory = mkdtempSync(join(tmpdir(), 'acp-' + harness + '-'));
-  const cleanup = () => rmSync(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
-  const unsubscribe = onExit(cleanup);
+  const profile = tempWorkspaceSync({ rootDir: tmpdir(), prefix: 'acp-' + harness + '-' });
+  const unsubscribe = onExit(() => { profile.cleanup(); });
   try {
-    return await run(prepare(directory));
+    return await run(prepare(profile.dir));
   } finally {
     unsubscribe();
-    cleanup();
+    profile.cleanup();
   }
 }

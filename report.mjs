@@ -1,11 +1,10 @@
-import { existsSync } from 'node:fs';
-import { readBoundGrade, readJson, readSuiteResults } from './results.mjs';
+import { cellId, readJson, readSuiteResults } from './results.mjs';
 import { selectTrials } from './selection.mjs';
 import { join, relative, sep } from 'node:path';
 import { createConsola, LogLevels } from 'consola';
 import Table from 'cli-table3';
-import { compareArms, compareRevisions, readTelemetry } from './evidence.mjs';
-import { gatesSchema } from './schema.mjs';
+import { attemptEvidence, compareArms, compareRevisions, compareSelected, readTelemetry } from './evidence.mjs';
+import { gatesSchema, validateQualityModes } from './schema.mjs';
 
 /** @typedef {import('zod').input<typeof import('./schema.mjs').filterSchema>} TrialFilter */
 /** @typedef {import('zod').input<typeof gatesSchema>} Gates */
@@ -13,8 +12,8 @@ import { gatesSchema } from './schema.mjs';
 /** @typedef {import('./suite.mjs').TrialStatus|'skipped'} TrialStatus */
 /** @typedef {import('./suite.mjs').TrialMode} TrialMode */
 /** @typedef {{id: string, selected?: boolean, status: TrialStatus, mode: TrialMode, graded: boolean, grader_setup_errors: number, passed: number, failed: number}} GateRow */
-/** @typedef {{id: string, met: boolean, reason?: 'incomplete'|'assertion_failed'|'missing_metric'|'over_budget'|null, mode?: TrialMode, expected?: boolean, delta?: number|null}} GateResult */
-/** @typedef {{met: boolean, results: GateResult[]}} GateEvaluation */
+/** @typedef {{id: string, met: boolean, reason?: 'incomplete'|'missing_modes'|'grader_mismatch'|'assertion_failed'|'missing_metric'|'over_budget'|null, mode?: TrialMode, expected?: boolean, delta?: number|null}} GateResult */
+/** @typedef {{met: boolean, results: GateResult[], skipped_modes?: TrialMode[]}} GateEvaluation */
 /** @typedef {ReturnType<typeof compareArms>['pairs'][number]} ComparisonPair */
 
 function ratio(value, denominator) {
@@ -26,16 +25,12 @@ function evidencePath(root, result) {
   return relative(root, result).split(sep).join('/');
 }
 
-function telemetryAt(result, prices) {
-  return result && existsSync(result) ? readTelemetry(result, { prices }) : null;
-}
-
-function rowFor(root, cell, pairs, prices) {
+function rowFor(root, cell, pairs, evidence) {
   const attempt = cell.attempts?.at(-1) ?? null;
   const result = cell.result ?? attempt?.result ?? null;
   const grade = cell.selected !== false && attempt?.status === 'completed'
-    ? readBoundGrade(result, attempt.recording_id, cell.grader_fingerprint) : null;
-  const telemetry = telemetryAt(result, prices);
+    ? evidence.grade(attempt, cell.grader_fingerprint) : null;
+  const telemetry = evidence.telemetry(attempt);
   const status = cell.selected === false && (cell.status === 'planned' || cell.status == null) ? 'skipped' : cell.status;
   const assertions = grade?.assertions ?? [];
   const setupFailures = assertions.filter(assertion => assertion.outcome === 'setup');
@@ -44,6 +39,13 @@ function rowFor(root, cell, pairs, prices) {
   const pair = pairs.find(item => item.case_id === cell.case_id && item.configuration_id === (cell.configuration_id ?? null) && item.harness === cell.harness
     && item.model === cell.model && item.repeat === cell.repeat && item.mode === cell.mode);
   const comparable = pair?.comparable === true;
+  const diagnostics = assertions.filter(assertion => assertion.passed === false)
+    .map(assertion => assertion.outcome === 'setup'
+      ? `Grader error in "${assertion.name}". ${assertion.diagnostic}`
+      : assertion.diagnostic ?? assertion.error).filter(Boolean);
+  if (pair?.reason === 'grader_mismatch') {
+    diagnostics.push(`Cannot compare ${cell.id} with ${pair.baseline.mode} because the grader versions differ. Regrade both modes with the same suite.`);
+  }
   return {
     id: cell.id,
     case_id: cell.case_id,
@@ -55,15 +57,17 @@ function rowFor(root, cell, pairs, prices) {
     selected: cell.selected !== false,
     status,
     graded: Boolean(grade),
+    grader_revision: grade?.grader_revision ?? null,
+    checks: qualityAssertions.map(({ id, passed }) => ({ id, passed })),
     passed: qualityAssertions.filter(assertion => assertion.passed === true).length,
     failed: failed.length,
     total: qualityAssertions.length,
     grader_setup_errors: setupFailures.length,
     execution_error: status === 'failed' ? (attempt?.error || cell.error || 'execution failed') : null,
-    diagnostics: assertions.filter(assertion => assertion.passed === false).map(assertion => assertion.diagnostic ?? assertion.error).filter(Boolean),
+    diagnostics,
     evidence: evidencePath(root, result),
     attempts: (cell.attempts ?? []).map(item => {
-      const observed = item === attempt ? telemetry : telemetryAt(item.result, prices);
+      const observed = evidence.telemetry(item);
       return {
         attempt: item.attempt, status: item.status, evidence: evidencePath(root, item.result),
         peak_context_used: observed?.peak_context_used.value ?? null,
@@ -91,24 +95,33 @@ function rowFor(root, cell, pairs, prices) {
 }
 
 /**
- * Evaluate selected trials. Incomplete execution or grader setup always fails; quality otherwise
- * requires at least one passing assertion unless the mode is allowed to fail or exempted. An
- * efficiency gate requires comparable evidence for each selected treatment and fails on a missing
- * delta. The threshold is inclusive and uses the metric's native units.
- * @param {GateRow[]} rows Report rows describing the selected trial outcomes.
+ * Evaluate selected trials. Incomplete execution, grader setup errors and incompatible graders
+ * always fail the report. Quality otherwise requires at least one passing assertion unless
+ * the mode is allowed to fail or exempted. An explicit pass list requires at least one selected
+ * mode from the list, or every listed mode with requireAllModes. An efficiency gate requires comparable evidence
+ * for each selected treatment and fails on a missing delta. The threshold is inclusive and
+ * uses the metric's native units.
+ * @param {GateRow[]} rows All trial rows, including those excluded by the selection.
  * @param {ComparisonPair[]} pairs Treatment and baseline comparisons from `compareArms`.
  * @param {Gates} [gates={}] Quality modes and optional treatment-minus-baseline efficiency budget.
  * @returns {GateEvaluation} The result of each applied requirement and whether all passed.
- * @throws {import('zod').ZodError} Invalid gate configuration.
+ * @throws {Error} Invalid gate configuration or a required mode missing from the suite.
  */
 export function evaluateGates(rows, pairs, gates = {}) {
   const { quality, efficiency } = gatesSchema.parse(gates);
+  validateQualityModes(quality, rows);
   const allow = new Set(quality?.allowFailure ?? []);
   const required = new Set(quality?.pass ?? []);
+  const skipped = new Set(required);
   const selected = rows.filter(row => row.selected !== false && row.status !== 'skipped');
+  const byId = new Map(pairs.map(pair => [cellId(pair.case_id, pair.configuration_id, pair.mode, pair.repeat), pair]));
   /** @type {GateResult[]} */
   const results = [];
   for (const row of selected) {
+    skipped.delete(row.mode);
+    if (byId.get(row.id)?.reason === 'grader_mismatch') {
+      results.push({ id: `comparison:${row.id}`, met: false, reason: 'grader_mismatch', mode: row.mode });
+    }
     if (row.status !== 'completed' || row.graded !== true || row.grader_setup_errors > 0) {
       results.push({ id: `quality:${row.id}`, met: false, reason: 'incomplete', mode: row.mode });
       continue;
@@ -118,17 +131,18 @@ export function evaluateGates(rows, pairs, gates = {}) {
       continue;
     }
     if (quality?.pass && !required.has(row.mode)) continue;
-    const met = row.failed === 0 && row.passed > 0;
+    const met = passedAll(row);
     results.push({ id: `quality:${row.id}`, met, reason: met ? null : 'assertion_failed', mode: row.mode });
   }
-  if (!selected.length) {
+  if (skipped.size && (skipped.size === required.size || quality.requireAllModes)) {
+    results.push({ id: 'quality:coverage', met: false, reason: 'missing_modes' });
+  } else if (!selected.length) {
     results.push({ id: 'quality', met: false, reason: 'incomplete' });
   }
   if (efficiency) {
     const pairedAbsent = pairs.some(pair => pair.mode === 'absent');
     const treatments = selected.filter(row => pairedAbsent || row.mode !== 'absent');
     if (!treatments.length) results.push({ id: 'efficiency', met: false, reason: 'missing_metric', delta: null });
-    const byId = new Map(pairs.map(pair => [`${pair.case_id}__${pair.configuration_id}__${pair.mode}__r${pair.repeat}`, pair]));
     for (const row of treatments) {
       const pair = byId.get(row.id);
       const delta = pair?.effort[efficiency.metric]?.delta;
@@ -137,14 +151,43 @@ export function evaluateGates(rows, pairs, gates = {}) {
       results.push({ id: `efficiency:${row.id}`, met: reason === null, reason, delta: reason === 'missing_metric' ? null : delta });
     }
   }
-  return { met: results.every(item => item.met), results };
+  return { met: results.every(item => item.met), results, ...(quality?.pass && { skipped_modes: [...skipped] }) };
+}
+
+function isGradable(row) {
+  return row.status === 'completed' && row.graded && row.grader_setup_errors === 0;
+}
+
+function passedAll(row) {
+  return row.failed === 0 && row.passed > 0;
+}
+
+/** @param {ReturnType<typeof rowFor>[]} rows */
+function summarizeQuality(rows) {
+  const valid = rows.filter(row => row.selected && isGradable(row));
+  const groups = Map.groupBy(valid, row => JSON.stringify([
+    row.case_id, row.configuration_id, row.harness, row.model, row.mode, row.grader_revision,
+  ]));
+  return Array.from(groups.values(), trials => {
+    const { case_id, configuration_id, harness, model, mode, grader_revision } = trials[0];
+    const observations = trials.flatMap(row => row.checks.map(check => ({ ...check, trial: row.id })));
+    const checks = Map.groupBy(observations, check => check.id);
+    return {
+      case_id, configuration_id, harness, model, mode, grader_revision,
+      passed: ratio(trials.filter(passedAll).length, trials.length),
+      checks: Array.from(checks, ([id, results]) => {
+        const failed_trials = results.filter(result => !result.passed).map(result => result.trial);
+        return { id, passed: ratio(results.length - failed_trials.length, results.length), failed_trials };
+      }),
+    };
+  });
 }
 
 function countsOf(rows) {
   const selected = rows.filter(row => row.selected !== false && row.status !== 'skipped');
   const attempted = selected.filter(row => !['planned', 'skipped'].includes(row.status));
-  const gradable = selected.filter(row => row.status === 'completed' && row.graded && row.grader_setup_errors === 0);
-  const passed = gradable.filter(row => row.failed === 0 && row.passed > 0);
+  const gradable = selected.filter(isGradable);
+  const passed = gradable.filter(passedAll);
   const failedAssertions = gradable.reduce((sum, row) => sum + row.failed, 0);
   const assertionTotal = gradable.reduce((sum, row) => sum + row.total, 0);
   const executionErrors = selected.filter(row => row.status === 'failed').length;
@@ -169,19 +212,20 @@ function countsOf(rows) {
  * @param {string} resultRoot Directory containing `suite.json` and trial recordings.
  * @param {{filter?: TrialFilter|null, prices?: PriceTable, gates?: Gates|null, baseline?: string}} [options] Optional
  *   selection and price table. Gates default to the suite manifest, then `gates.json`, then `{}`.
- * @returns {{schema_version: 1, suite_id: string, run_id: string, baseline_run_id?: string, suite_status: string, counts: ReturnType<typeof countsOf>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
+ * @returns {{schema_version: 1, suite_id: string, run_id: string, baseline_run_id?: string, suite_status: string, counts: ReturnType<typeof countsOf>, quality: ReturnType<typeof summarizeQuality>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
  * @throws {Error} Results, bound grades, filters, or gate options are invalid, or the filter matches no selected trials.
  */
 export function buildReport(resultRoot, options = {}) {
-  const manifest = readSuiteResults(resultRoot);
+  const evidence = attemptEvidence(options.prices);
+  const manifest = readSuiteResults(resultRoot, evidence.onVerified);
   const all = manifest.cells ?? [];
   const selected = new Set(selectTrials(all.filter(cell => cell.selected !== false), options.filter));
   const cells = all.map(cell => ({ ...cell, selected: selected.has(cell) }));
-  const baseline = options.baseline && readSuiteResults(options.baseline);
+  const baseline = options.baseline && readSuiteResults(options.baseline, evidence.onVerified);
   if (baseline && baseline.suite_id !== manifest.suite_id) throw new Error('baseline belongs to a different suite');
-  const comparisons = baseline ? compareRevisions(baseline, selected, options.prices)
-    : compareArms({ result_root: manifest.result_root, cells: [...selected] }, { prices: options.prices });
-  const rows = cells.map(cell => rowFor(resultRoot, cell, comparisons.pairs, options.prices));
+  const comparisons = baseline ? compareRevisions(baseline, selected, evidence)
+    : compareSelected(selected, evidence);
+  const rows = cells.map(cell => rowFor(resultRoot, cell, comparisons.pairs, evidence));
   const gates = evaluateGates(rows, comparisons.pairs, options.gates ?? manifest.gates ?? readJson(join(resultRoot, 'gates.json')) ?? {});
   return {
     schema_version: 1,
@@ -190,6 +234,7 @@ export function buildReport(resultRoot, options = {}) {
     ...(baseline ? { baseline_run_id: baseline.run_id } : {}),
     suite_status: manifest.suite_status,
     counts: countsOf(rows),
+    quality: summarizeQuality(rows),
     rows,
     comparisons,
     gates,
@@ -197,20 +242,20 @@ export function buildReport(resultRoot, options = {}) {
   };
 }
 
-function effortText(row) {
-  if (row.effort.comparable && row.effort.tool_call_delta != null) return `calls ${row.effort.tool_call_delta}`;
-  if (row.effort.tool_calls.value == null) return 'calls unknown';
-  return `calls ${row.effort.tool_calls.value}`;
+function callDeltaText(effort) {
+  const delta = effort.tool_call_delta;
+  if (!effort.comparable || delta == null) return '—';
+  return delta > 0 ? `+${delta}` : String(delta);
 }
 
 /**
  * Render a report's trial rows, evidence paths, and diagnostics as a human-readable table.
- * @param {Pick<ReturnType<typeof buildReport>, 'rows'>} report Built report or its row collection.
+ * @param {{rows: ReturnType<typeof rowFor>[], gates?: GateEvaluation, counts?: ReturnType<typeof countsOf>, quality?: ReturnType<typeof summarizeQuality>}} report Built report or its row collection.
  * @returns {string} Table and annotations with a trailing newline.
  */
 export function renderTable(report) {
   const table = new Table({
-    head: ['case', 'harness', 'model', 'mode', 'passed', 'errors', 'effort', 'peak tokens', 'Δ peak'],
+    head: ['case', 'harness', 'model', 'mode', 'passed', 'errors', 'calls', 'Δ calls', 'peak tokens', 'Δ peak'],
     style: { compact: true },
   });
   for (const row of report.rows) {
@@ -221,12 +266,37 @@ export function renderTable(report) {
       row.mode,
       `${row.passed}/${row.total}`,
       row.execution_error ?? '-',
-      effortText(row),
+      row.effort.tool_calls.value ?? 'unknown',
+      callDeltaText(row.effort),
       row.effort.peak_context_used?.value ?? 'unknown',
       row.effort.peak_context_delta ?? '—',
     ]);
   }
-  const lines = [table.toString()];
+  const lines = [];
+  if (report.counts) {
+    const { passed, attempted } = report.counts;
+    lines.push(passed.denominator
+      ? `${passed.value}/${passed.denominator} graded trials passed all checks.`
+      : 'No selected trials have a complete grade.');
+    const incomplete = attempted.denominator - passed.denominator;
+    if (incomplete) lines.push(`Selected trials without a complete grade: ${incomplete}`);
+  }
+  lines.push(table.toString());
+  for (const group of report.quality ?? []) {
+    const { value, denominator } = group.passed;
+    if (value === denominator && denominator === 1) continue;
+    const label = [group.case_id, group.configuration_id, group.mode].join('/');
+    lines.push(`  ${label} (grader ${group.grader_revision.slice(0, 10)}) passed all checks in ${value}/${denominator} trials`);
+    for (const check of group.checks) {
+      if (check.failed_trials.length) {
+        lines.push(`    ${check.id} failed in ${check.failed_trials.length}/${check.passed.denominator} trials (${check.failed_trials.join(', ')})`);
+      }
+    }
+  }
+  if (report.gates?.skipped_modes?.length) {
+    const incomplete = report.gates.results.some(item => item.reason === 'missing_modes');
+    lines.push(`  ${incomplete ? 'Incomplete quality coverage. ' : ''}Skipped required quality modes: ${report.gates.skipped_modes.join(', ')}`);
+  }
   for (const row of report.rows) {
     if (row.evidence) lines.push(`  evidence: ${row.evidence}`);
     for (const diagnostic of row.diagnostics) lines.push(`  diagnostic: ${diagnostic}`);
@@ -275,7 +345,7 @@ export function exitStatus({ signal, cells = [], suiteStatus, gate, observerErro
   if (suiteStatus === 'interrupted') return 2;
   const selected = cells.filter(cell => cell.selected !== false);
   if (selected.some(cell => ['planned', 'running', 'interrupted', 'failed', 'cancelled'].includes(cell.status))) return 2;
-  if (gate?.results?.some(item => item.reason === 'incomplete')) return 2;
+  if (gate?.results?.some(item => ['incomplete', 'missing_modes', 'grader_mismatch'].includes(item.reason))) return 2;
   if (gate && gate.met === false) return 1;
   return 0;
 }

@@ -15,14 +15,20 @@ Run `npx acp-evals <command> --help` for accepted flags. A suite path names a tr
 
 Select trials with `--case`, `--configuration`, `--harness`, `--model`, `--mode`, or `--repeat`. Repeat a flag to select multiple values. Different flags narrow the selection together. When capturing a subset, pass the same selection to replay.
 
-`record --concurrency 2` permits two simultaneous trials. An existing output root resumes eligible work and reuses matching finished attempts. Use a fresh directory to sample the same configuration again. Recording and in-place grading claim the output directory using `.suite.lock`. If a process was killed and left its lock behind, check the PID in the file before removing it. `record --reporter ./progress.mjs` loads an additional Consola reporter with a synchronous `log(record)` method. Its `record.event` contains structured progress. Progress goes to stderr.
+`record --concurrency 2` permits two simultaneous trials. An existing output root resumes eligible work and reuses matching finished attempts. Use a fresh directory to sample the same configuration again.
+
+Recording and in-place grading hold `.suite.lock` until the report is written. A second writer stops immediately. The first line contains a JSON object with the writer's `pid`. The lock also contains an ownership token. Older lock files contain only a PID. The runner does not remove a lock from a previous run. If a lock remains after a crash, confirm that its process has stopped before you remove the file.
+
+`record --reporter ./progress.mjs` loads an additional Consola reporter with a synchronous `log(record)` method. Its `record.event` contains structured progress. Progress goes to stderr.
 
 | Exit | Meaning |
 |---|---|
 | `0` | Selected gates passed, or planning succeeded. |
 | `1` | A quality or efficiency gate failed. |
-| `2` | Invalid input, missing or changed evidence, an unfinished trial, or a grader or reporter error. |
+| `2` | Invalid input, insufficient quality coverage, missing or changed evidence, an unfinished trial, incompatible graders, or a grader or reporter error. |
 | `130` | A live run received SIGINT. |
+
+The runner records `process_exit` as `124` for a timeout and `130` for cancellation. On POSIX, the runner gives the process tree 400 ms to stop before it forces the remaining processes to exit. If the runner cannot list descendants, it can stop the trial's process group immediately. In that case, a child that started a separate process group can survive.
 
 ## JavaScript API
 
@@ -37,7 +43,7 @@ Import these names from `acp-evals`. Paths named `result` refer to **one trial a
 | `await runTrial(options)` | One attempt’s run metadata. Supply `task`, `prompt`, `mode`, `model`, `harness`, and a fresh `result` path. Inspect `terminal_status` and `process_exit` before grading. |
 | `await gradeTrial(result, checks, { revision })` | Grade bound to the verified recording, also written to `grade.json`. |
 | `inspectGrade(result, checks, { revision })` | Saved grade with a `stale` flag. |
-| `graderRevision(checks, revision)` | Fingerprint of the named check functions and optional external revision. |
+| `graderRevision(checks, revision)` | Fingerprint of the grading policy, named check functions and optional external revision. |
 | `new SetupError(message)` | Throw from a check to identify a grader setup failure. |
 | `readToolCalls(result)` | Tool observations with status, paths, input, output, and contributing transcript lines. Requires a complete transcript. |
 | `skillActivation(result, { skill, completeReadCoverage })` | `observed`, `unknown`, or `ruled_out`, plus evidence for an observed skill read. Supply `completeReadCoverage: true` only if all reads are instrumented. |
@@ -75,11 +81,68 @@ Use the same settings for a one-shot review outside an eval with `acpx-session H
 acpx-session claude --model "$model" --approve-reads --non-interactive-permissions deny --format quiet -- -f review.txt
 ```
 
+## Reuse a recording
+
+Each report verifies the saved evidence again. Within that report, rows, comparisons and cost calculations use the same verified recording and grade. Grading checks the recording before and after the checks run. A change to the evidence invalidates the grade.
+
+The runner uses version 2 input fingerprints for fixtures, instruction files and skill packages. It checks file contents and whether any execute bit is set. For skills it also checks link targets and the directory tree, including empty directories. It skips `.git`, `node_modules` and `evals` inside a skill package during staging and fingerprinting.
+
+A change to these inputs requires a new recording. The first `record` with older fingerprints also starts a new attempt for cases with these inputs. It keeps earlier attempts. Later runs can reuse a matching attempt. For a comparison across instruction revisions, the fixtures must still match. The candidate instructions can change.
+
+For older recordings, `grade` and `replay` first check the original replay fingerprint. They then compare each fixture with the verified final workspace. They also compare the instruction file or skill tree in modes that staged it. This check can confirm the final state only. It cannot prove the starting permissions or directory tree. If the agent changed an input, the check can fail even with the original suite. Restore the original inputs or record a new attempt.
+
+## Check outcomes
+
+`gradeTrial` records a failed Node assertion or a negative verdict as `outcome: "failed"`. It records other exceptions, gaps and invalid results as `outcome: "setup"`. The same rules apply to synchronous checks and to promises that resolve or reject. Later checks still run.
+
+Each setup error increases the row's `grader_setup_errors` count. The report excludes that check from quality counts, improvements and regressions. The CLI exits `2` even when `allowFailure` includes the mode. [Migrate existing checks](authoring.md#migrate-existing-checks)
+
+## Check the prompted turn
+
+For a recorded trial, `readToolCalls`, `skillActivation`, `readTelemetry` and the receipt example use only the session that received the prompt. The turn starts with the `session/prompt` request and ends with its response. The runner matches replies to file requests within that turn. It ignores updates from other sessions and activity outside the turn. Duration still measures the full attempt.
+
+If both peers use the same request ID, Sumo uses the message direction to match replies. If the prompt reply is ambiguous, the runner cannot seal the recording. A tool call with no status starts as `pending`. An ambiguous file reply gives the call the status `ambiguous`.
+
+The runner keeps the full `events.jsonl` file for inspection and verifies all its bytes. Tool observations keep the original line numbers. For separate protocol fragments without a prompt or session ID, the evidence helpers read the supplied events.
+
+A completed read of the skill gives `observed`. To get `ruled_out`, the transcript must be complete, the prompt must end with `end_turn`, and you must set `completeReadCoverage: true`. If a read of the skill is still pending when the turn ends, the result stays `unknown` unless another read already proved it. A late reply cannot resolve that read.
+
+Grading policy version 2 includes these changes and the new check outcomes. Use `replay` to test earlier recordings with this policy. Use `grade` to update all saved grades together. The `report` command reads saved grades and calculates telemetry from the trace.
+
+## Read the quality summary
+
+The table starts with the fraction of graded trials that passed every check. The table column `passed` counts checks within one trial. An allowed failure still counts as a failure in both places. Gate settings control the exit status.
+
+In JSON, `counts.passed` gives the overall result. Each entry in `quality` groups selected trials by case, configuration, harness, model, mode and grader revision. Only the latest attempt of each trial counts. The attempt must have completed with a grade and no grader setup errors. A group with no complete grades has no entry. Check coverage before comparing results.
+
+- `quality[].passed` gives the number of trials that passed every check and the number with complete grades.
+- `quality[].checks[].passed` uses only trials that ran that check. Each ratio has a `value` and a `denominator`.
+- Match each ID in `failed_trials` to `rows[].id` to find the evidence and diagnostics. Several checks can fail on the same trial.
+- Each row includes the full `grader_revision` and individual quality results in `checks`. A partial grade can have individual results even when the summary excludes the trial.
+
+See the [example report](../examples/report.example.json) and the [review guide](error-analysis.md).
+
+## Quality coverage
+
+Without `gates.quality.pass`, all selected modes must pass unless listed in `gates.quality.allowFailure`. With `pass`, only listed modes must pass their assertions. A mode listed in both must pass. Every selected trial must still complete and have a grade free of setup errors.
+
+The `pass` list must contain at least one mode. Each listed mode must occur in the full suite after applying each case's `modes` setting and before filtering. The runner checks this when planning, before recording, and when evaluating saved or overridden gates.
+
+With a `pass` list, JSON reports include `gates.skipped_modes` and the table names any skipped requirements. By default a filter may omit some listed modes if it selects at least one. Set `gates.quality.requireAllModes: true` alongside `pass` to require at least one selected trial for every listed mode. This checks coverage by mode across the selection, so you can still narrow the cases or repeats.
+
+If the selection falls short, the report keeps the trial outcomes, sets `gates.met` to `false` and includes a `quality:coverage` result with `reason: "missing_modes"`. The CLI exits `2`. Use `replay` to apply the current suite's policy in CI. The `report` command uses the policy saved by `record` or `grade`.
+
 ## Interpret effort
 
 The JSON report lists the outcome and relative evidence path for each trial, then the paired comparisons and gate decisions. [Example report](../examples/report.example.json)
 
+You can regrade and inspect a single mode. Comparing two modes requires both grades to have the same grader fingerprint. If they differ, the report keeps the individual results and marks the pair with `reason: "grader_mismatch"` and `observation: false`. It withholds check differences and effort deltas and exits `2`, even when the baseline may fail.
+
+Run `acp-evals grade suite.mjs --results dir` without a mode filter to regrade both modes together. The fingerprint covers the grading policy version, check names, function source and the suite’s `graderRevision`. Change `graderRevision` when you change an imported helper or a captured value.
+
 Tool observations and provider usage have different coverage. An absent token count or bill is `null`. A reported zero remains `0`. Effort deltas use treatment minus baseline for comparable passing arms. `treatment_cost_per_success` includes spending on failed attempts. A single pair gives one observation.
+
+The table shows each trial's tool call count under `calls`. A missing count appears as `unknown`. The `Δ calls` column shows the treatment count minus the baseline count. If the baseline uses 3 calls and the treatment uses 5, the treatment row shows `5` and `+2`. Equal counts give `0`. A dash (`—`) means the comparison is unavailable.
 
 `readTelemetry(result).peak_context_used.value` is the maximum reported `usage_update.used` for that attempt, in tokens. The adapter can miss a peak between updates. The final snapshot stays in `context.used`. Compaction can make the final reading smaller. Each report row includes the latest peak under `effort.peak_context_used` and the peak for each attempt under `attempts`. A missing reading is `null`.
 

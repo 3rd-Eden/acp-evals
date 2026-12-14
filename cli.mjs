@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { writeJsonFile } from './results.mjs';
-import { pricesSchema } from './schema.mjs';
+import { countArgument, pricesSchema } from './schema.mjs';
+import { trialFilters } from './selection.mjs';
 import { readFileSync } from 'node:fs';
 import { Argument, Command, CommanderError, InvalidArgumentError, Option } from 'commander';
 import { tmpdir } from 'node:os';
@@ -10,21 +11,10 @@ import { gradeSuiteResults, planSuite, runSuiteWithFinalizer } from './suite.mjs
 import { replaySuite } from './replay.mjs';
 import { buildReport, createConsoleReporter, exitStatus, renderTable } from './report.mjs';
 
-const FILTERS = [
-  ['case', 'cases', 'id'],
-  ['harness', 'harnesses', 'name'],
-  ['model', 'models', 'name'],
-  ['mode', 'modes', 'name'],
-  ['repeat', 'repeats', 'n'],
-  ['configuration', 'configurations', 'id'],
-];
-
 function positive(value) {
-  const number = Number(value);
-  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(number)) {
-    throw new InvalidArgumentError('Expected a positive integer.');
-  }
-  return number;
+  const count = countArgument.safeParse(value);
+  if (!count.success) throw new InvalidArgumentError('Expected a positive integer.');
+  return count.data;
 }
 
 function pathValue(value) {
@@ -33,7 +23,7 @@ function pathValue(value) {
 }
 
 function addFilters(command) {
-  for (const [flag, , metavar] of FILTERS) {
+  for (const { flag, metavar } of Object.values(trialFilters)) {
     command.option(`--${flag} <${metavar}>`, `Select by ${flag} (repeatable)`, (value, previous = []) => [
       ...previous, flag === 'repeat' ? positive(value) : value,
     ]);
@@ -42,9 +32,9 @@ function addFilters(command) {
 }
 
 function trialFilter(options) {
-  const entries = FILTERS
-    .filter(([flag]) => options[flag] !== undefined)
-    .map(([flag, key]) => [key, options[flag]]);
+  const entries = Object.entries(trialFilters)
+    .filter(([, { flag }]) => options[flag] !== undefined)
+    .map(([key, { flag }]) => [key, options[flag]]);
   if (entries.length) return Object.fromEntries(entries);
 }
 
@@ -149,7 +139,8 @@ async function main(argv) {
     .addHelpText('after', `
 Export a suite object as \`suite\` or the default export of a trusted local module.
 Exit 0 when suite gates pass, 1 when quality or efficiency is unmet, 2 for invalid
-configuration or incomplete infrastructure, and 130 after SIGINT.`)
+configuration, missing required modes, incompatible graders or incomplete infrastructure,
+and 130 after SIGINT.`)
     .exitOverride();
   const action = handler => async (path, options) => {
     status = await handler(path, options);

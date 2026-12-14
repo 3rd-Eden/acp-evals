@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { decodeTranscript } from 'sumo/transcript/acp';
+import fs, { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { suite as agentSuite } from './examples/agent-task.eval.mjs';
+import { receiptCase } from './examples/receipt.eval.mjs';
 import { suite as releaseSuite } from './examples/release.eval.mjs';
 import { nearbyCase, skillCase, suite as skillSuite } from './examples/skill.eval.mjs';
 import { suite as recordedReceiptSuite } from './examples/snapshots/grok-4.7/receipt.eval.mjs';
 import { buildReport, compareArms, exitStatus, gradeTrial, inspectGrade, planSuite, readTelemetry, readToolCalls, replaySuite, SetupError, skillActivation } from './index.mjs';
 import { evaluateGates } from './report.mjs';
+import { sealRecording, readVerifiedRecording } from './recording.mjs';
 import { SUITE_WRITER_LOCK } from './results.mjs';
 import { gradeSuiteResults } from './suite.mjs';
 import { captureTrial } from './test-support/capture.mjs';
@@ -267,6 +271,174 @@ test('skill activation ignores failed reads and isolates duplicate tool IDs by s
   assert.equal(skillActivation(result, { skill: '.agents/skills/summarize' }).status, 'unknown');
 });
 
+const updateFor = (sessionId, update) => ({ method: 'session/update', params: { sessionId, update } });
+const messageFor = (sessionId, text) => updateFor(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+const skillRead = { sessionUpdate: 'tool_call', toolCallId: 'read', kind: 'read', title: 'read', rawInput: { path: 'skill/SKILL.md' } };
+const coverage = { skill: 'skill', completeReadCoverage: true };
+const directRead = { id: 8, method: 'fs/read_text_file', params: { sessionId: 'a', path: skillRead.rawInput.path } };
+const directReply = { id: 8, result: { content: 'instructions' } };
+
+function recordedTurn(t, { before = [], during, after = [], completion = {} }) {
+  const result = mkdtempSync(join(tmpdir(), 'acp-evals-turn-'));
+  t.after(() => rmSync(result, { recursive: true, force: true }));
+  const cwd = join(result, 'workspace');
+  mkdirSync(cwd);
+  const text = receiptCase.prompt;
+  writeFileSync(join(result, 'prompt.txt'), text);
+  writeFileSync(join(result, 'run.json'), JSON.stringify({
+    task: receiptCase.id, mode: 'present', model_requested: 'fixture', model_confirmed: null,
+    harness: 'fixture', workspace_path: cwd, protocol_version: 1, stop_reason: 'end_turn',
+    terminal_status: 'completed', transport_exit: 0, process_exit: 0,
+  }));
+  writeFileSync(join(result, 'events.jsonl'), '\n' + jsonl([
+    { id: 0, method: 'initialize', params: { protocolVersion: 1 } }, { id: 0, result: { protocolVersion: 1 } },
+    { id: 1, method: 'session/new', params: { cwd } }, { id: 1, result: { sessionId: 'a' } },
+    ...before,
+    { id: 2, method: 'session/prompt', params: { sessionId: 'a', prompt: [{ type: 'text', text }] } },
+    updateFor('a', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Checking.' } }),
+    ...during,
+    { id: 2, result: { stopReason: 'end_turn', ...completion } },
+    ...after,
+  ]));
+  sealRecording(result);
+  return result;
+}
+
+test('foreign events cannot supply a receipt, a skill read or usage to a verified trial', async t => {
+  const result = recordedTurn(t, { during: [
+    messageFor('b', 'cedar-8417 | ready'),
+    updateFor('b', { ...skillRead, status: 'completed' }),
+    updateFor('b', { sessionUpdate: 'usage_update', used: 901, size: 1000, modelCalls: 9, cost: { amount: 9, currency: 'EUR' } }),
+    updateFor('b', { sessionUpdate: 'turn_completed', usage: { inputTokens: 901, outputTokens: 9, cachedTokens: 17 } }),
+    { ...updateFor('a', { sessionUpdate: 'usage_update', used: 800, usage: { toolCalls: 7 } }), method: 'other/notification' },
+    { ...directRead, params: { ...directRead.params, sessionId: 'b' } },
+    directReply,
+  ] });
+  const path = join(result, 'events.jsonl');
+  const original = readFileSync(path, 'utf8');
+  const grade = await gradeTrial(result, receiptCase.checks);
+  assert.equal(grade.assertions[0].outcome, 'failed');
+  assert.deepEqual(readToolCalls(result), []);
+  assert.equal(skillActivation(result, { skill: coverage.skill }).status, 'unknown');
+  assert.equal(skillActivation(result, coverage).status, 'ruled_out');
+  const usage = readTelemetry(result);
+  for (const field of ['tool_calls', 'peak_context_used', 'model_calls', 'cost', 'input_tokens', 'output_tokens', 'cached_tokens']) {
+    assert.equal(usage[field].value, null, field);
+  }
+  assert.equal(readFileSync(path, 'utf8'), original);
+  writeFileSync(path, original.replace('"used":901', '"used":902'));
+  assert.throws(() => readVerifiedRecording(result), /saved evidence has changed/);
+});
+
+test('only the prompted turn supplies receipt text, source lines, tool counts and usage', async t => {
+  const outside = [
+    messageFor('a', 'extra text'), updateFor('a', { ...skillRead, status: 'pending' }),
+    updateFor('a', { sessionUpdate: 'usage_update', used: 800, cost: { amount: 9, currency: 'EUR' } }),
+  ];
+  const result = recordedTurn(t, {
+    before: outside,
+    during: [
+      updateFor('a', { ...skillRead, sessionUpdate: 'tool_call_update', status: 'completed' }),
+      messageFor('a', 'cedar-8417'), messageFor('b', 'extra text'), messageFor('a', ' | ready'),
+      { ...messageFor('a', 'extra text'), method: 'other/notification' },
+      updateFor('a', { ...skillRead, toolCallId: 'new', status: 'pending' }),
+      updateFor('b', { ...skillRead, toolCallId: 'new', status: 'failed' }),
+      updateFor('a', { sessionUpdate: 'tool_call_update', toolCallId: 'new', status: 'completed' }),
+      directRead, directReply,
+      updateFor('a', { sessionUpdate: 'usage_update', used: 50, size: 300, cost: { amount: 1, currency: 'USD' } }),
+      updateFor('a', { sessionUpdate: 'usage_update', used: 35 }),
+      updateFor('b', { sessionUpdate: 'usage_update', used: 901, modelCalls: 9, cost: { amount: 9, currency: 'EUR' } }),
+    ],
+    completion: { usage: { inputTokens: 15, outputTokens: 3 }, _meta: { usage: { cachedTokens: 4, modelCalls: 1 } } },
+    after: outside,
+  });
+  assert.equal((await gradeTrial(result, receiptCase.checks)).passed, true);
+  assert.deepEqual(readToolCalls(result).map(({ id, status, lines }) => [id, status, lines]), [
+    ['new', 'completed', [16, 18]], [8, 'completed', [19, 20]],
+  ]);
+  assert.deepEqual(skillActivation(result, coverage).event, { line: 16, tool_call_id: 'new', path: skillRead.rawInput.path });
+  const usage = readTelemetry(result);
+  assert.equal(usage.tool_calls.value, 1);
+  assert.equal(usage.user_prompts.value, 1);
+  assert.equal(usage.peak_context_used.value, 50);
+  assert.equal(usage.context.used, 35);
+  assert.equal(usage.context.size, 300);
+  assert.equal(usage.cost.value, 1);
+  assert.equal(usage.cost.currency, 'USD');
+  assert.equal(usage.input_tokens.value, 15);
+  assert.equal(usage.output_tokens.value, 3);
+  assert.equal(usage.cached_tokens.value, 4);
+  assert.equal(usage.model_calls.value, 1);
+});
+
+test('a shared RPC ID cannot prove prompt completion without direction data', t => {
+  assert.throws(() => recordedTurn(t, {
+    during: [{ ...directRead, id: 2 }, { ...directReply, id: 2 }],
+  }), /missing successful session\/prompt response/);
+});
+
+test('Sumo usage aliases and explicit deltas stay within the prompted session', t => {
+  const update = (session, count) => updateFor(session, {
+    sessionUpdate: 'usage_update', cumulative: false, prompt_tokens: count, context_used: count,
+  });
+  const result = recordedTurn(t, {
+    during: [update('a', 2), update('b', 500), update('a', 3)],
+    completion: { usage: { completion_tokens: 4, cached_read_tokens: 0 } },
+  });
+  const telemetry = readTelemetry(result);
+  assert.equal(telemetry.input_tokens.value, 5);
+  assert.equal(telemetry.input_tokens.provenance.aggregate, 'sum');
+  assert.equal(telemetry.output_tokens.value, 4);
+  assert.equal(telemetry.cached_tokens.value, 0);
+  assert.equal(telemetry.context.used, 3);
+});
+
+test('an unresolved skill read stays unknown at end_turn even with full coverage', t => {
+  const completed = updateFor('a', { sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
+  for (const status of ['pending', 'in_progress', undefined]) {
+    const result = recordedTurn(t, { during: [updateFor('a', { ...skillRead, status })], after: [completed] });
+    assert.equal(skillActivation(result, coverage).status, 'unknown');
+    assert.equal(readToolCalls(result)[0].status, status ?? 'pending');
+  }
+  const late = recordedTurn(t, { during: [directRead], after: [directReply] });
+  const foreign = { ...directRead, params: { ...directRead.params, sessionId: 'b' } };
+  const ambiguous = recordedTurn(t, { during: [foreign, directRead, directReply, directReply] });
+  for (const [result, status] of [[late, 'pending'], [ambiguous, 'ambiguous']]) {
+    assert.equal(skillActivation(result, coverage).status, 'unknown');
+    assert.deepEqual(readToolCalls(result).map(call => call.status), [status]);
+  }
+  const observed = recordedTurn(t, { during: [updateFor('a', skillRead), directRead, directReply] });
+  assert.equal(skillActivation(observed, coverage).event.tool_call_id, directRead.id);
+  const other = recordedTurn(t, { during: [updateFor('a', { ...skillRead, rawInput: { path: 'README.md' } })] });
+  assert.equal(skillActivation(other, coverage).status, 'ruled_out');
+});
+
+test('a partial or cancelled turn keeps its own observations without ruling out a skill read', t => {
+  const result = mkdtempSync(join(tmpdir(), 'acp-evals-cancelled-turn-'));
+  t.after(() => rmSync(result, { recursive: true, force: true }));
+  writeFileSync(join(result, 'run.json'), JSON.stringify({ terminal_status: 'cancelled', elapsed_seconds: 4 }));
+  const events = [
+    updateFor('a', { ...skillRead, status: 'completed' }),
+    { id: 2, method: 'session/prompt', params: { sessionId: 'a', prompt: [] } },
+    updateFor('a', { ...skillRead, rawInput: { path: 'README.md' }, status: 'completed' }),
+    updateFor('a', { sessionUpdate: 'usage_update', used: 21, usage: { outputTokens: 7 } }),
+    updateFor('b', { sessionUpdate: 'usage_update', used: 80, usage: { outputTokens: 17 } }),
+  ];
+  const cancelled = jsonl([
+    { id: 2, result: { stopReason: 'cancelled' } },
+    updateFor('a', { ...skillRead, status: 'completed' }),
+  ]);
+  for (const tail of ['', cancelled]) {
+    writeFileSync(join(result, 'events.jsonl'), jsonl(events) + tail);
+    assert.equal(skillActivation(result, coverage).status, 'unknown');
+    assert.deepEqual(readToolCalls(result).map(call => call.lines), [[3]]);
+    const usage = readTelemetry(result);
+    assert.equal(usage.peak_context_used.value, 21);
+    assert.equal(usage.output_tokens.value, 7);
+    assert.equal(usage.duration.value, 4);
+  }
+});
+
 test('grades keep setup failures, stale revisions, and the saved artifact apart', async t => {
   const root = mkdtempSync(join(tmpdir(), 'acp-evals-grades-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -283,7 +455,7 @@ test('grades keep setup failures, stale revisions, and the saved artifact apart'
   let ran = false;
   const mixed = await gradeTrial(result, {
     prepare: () => { throw new SetupError('fixture was not staged'); },
-    artifact: () => { throw new Error('bad artifact'); },
+    artifact: () => assert.fail('bad artifact'),
     after: () => { ran = true; },
   });
   assert.equal(ran, true);
@@ -346,8 +518,8 @@ test('pairs separate cheap and premium results and account for failed attempts',
   } };
 
   async function graded(name, fragment, options) {
-    const updates = readFileSync(join(fragments, fragment), 'utf8').trim().split('\n')
-      .map(line => JSON.parse(line).params?.update).filter(Boolean);
+    const { events } = decodeTranscript(readFileSync(join(fragments, fragment), 'utf8'));
+    const updates = events.map(({ value }) => value.params?.update).filter(Boolean);
     const result = await captureTrial({ root, name, model: options.model ?? 'cheap', mode: options.mode,
       updates, files: options.files ?? passing });
     await gradeTrial(result, checks);
@@ -592,6 +764,39 @@ test('comparison model counts support arbitrary names and ignore deselected cell
   assert.equal(Object.hasOwn(Object.prototype, 'pairs'), false);
 });
 
+test('compareArms checks bound grader revisions even without manifest fingerprints', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-evals-mixed-graders-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const checks = { answer: () => true };
+  const updates = [{
+    sessionUpdate: 'usage_update', inputTokens: 20, outputTokens: 8, cachedTokens: 4, used: 120, size: 1000,
+    modelCalls: 1, toolCalls: 2, cost: { amount: 1, currency: 'USD' },
+  }];
+  const cells = [];
+  for (const repeat of [1, 2]) {
+    for (const mode of ['absent', 'present']) {
+      const result = await captureTrial({ root, name: `${mode}-${repeat}`, mode, updates });
+      await gradeTrial(result, checks, { revision: repeat === 1 && mode === 'present' ? 'v2' : 'v1' });
+      cells.push(cell({ caseId: 'mixed', model: 'fixture', mode, repeat, result }));
+    }
+  }
+  const [mixed, valid] = compareArms(cells).pairs;
+  assert.equal(mixed.reason, 'grader_mismatch');
+  assert.equal(mixed.comparable, false);
+  assert.equal(mixed.baseline.passed, 1);
+  assert.equal(mixed.treatment.passed, 1);
+  assert.deepEqual(mixed.effort.tool_calls, { baseline: 2, treatment: 2, delta: null });
+  assert.ok(Object.values(mixed.effort).every(metric => metric.delta === null));
+  assert.equal(valid.comparable, true);
+  assert.equal(valid.effort.cost.delta, 0);
+
+  await gradeTrial(cells[1].result, { answer: () => false, extra: () => true });
+  const [changed] = compareArms(cells).pairs;
+  assert.deepEqual(changed.regressions, []);
+  assert.deepEqual(changed.unmatched_checks, []);
+  assert.throws(() => compareArms([cells[0], { ...cells[1], grader_fingerprint: 'stale' }]), /stale grader revision/);
+});
+
 test('grader setup failures do not count as behavioral regressions', async t => {
   const root = mkdtempSync(join(tmpdir(), 'acp-evals-setup-comparison-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -600,8 +805,11 @@ test('grader setup failures do not count as behavioral regressions', async t => 
   const staged = saved.cells.map(cell => ({ ...cell, result: join(root, cell.result) }));
   const baseline = staged.find(cell => cell.mode === 'absent');
   const treatment = staged.find(cell => cell.mode === 'present');
-  await gradeTrial(baseline.result, { assertion: () => true });
-  await gradeTrial(treatment.result, { assertion() { throw new SetupError('missing grader fixture'); } });
+  const checks = { assertion({ run }) {
+    if (run.mode === 'present') throw new SetupError('missing grader fixture');
+  } };
+  await gradeTrial(baseline.result, checks);
+  await gradeTrial(treatment.result, checks);
   const comparisonCells = [baseline, treatment].map(item => ({
     case_id: item.case_id, configuration_id: item.configuration_id, harness: item.harness,
     model: item.model, repeat: item.repeat, mode: item.mode, result: item.result,
@@ -635,6 +843,33 @@ test('efficiency gates identify every selected treatment and explicit pass wins 
   ]);
   assert.equal(exitStatus({ cells: [{ status: 'failed' }] }), 2);
   assert.equal(exitStatus({ cells: [{ status: 'cancelled' }] }), 2);
+});
+
+test('a report reads each verified file once and checks the files again for the next report', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-report-reads-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cpSync(receiptSnapshot, root, { recursive: true });
+  const { cells } = await gradeSuiteResults(recordedReceiptSuite, { resultRoot: root });
+  const read = t.mock.method(fs, 'readFileSync');
+  syncBuiltinESMExports();
+  try {
+    const report = buildReport(root);
+    assert.equal(report.rows.length, 2);
+    assert.equal(report.comparisons.counts.pairs, 1);
+    const files = read.mock.calls.map(call => call.arguments[0]);
+    for (const cell of cells) {
+      for (const name of ['run.json', 'prompt.txt', 'events.jsonl', 'recording.json', 'grade.json']) {
+        const path = join(cell.result, name);
+        assert.equal(files.filter(file => file === path).length, 1, path);
+      }
+    }
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const events = join(cells[0].result, 'events.jsonl');
+  writeFileSync(events, '\n', { flag: 'a' });
+  assert.throws(() => buildReport(root), /saved evidence has changed/);
 });
 
 test('a malformed failed capture still produces a report with an incomplete gate', t => {

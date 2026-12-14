@@ -1,24 +1,24 @@
-import { stagePath, treeEntries, workspacePath, workspacePathsOverlap } from './workspace.mjs';
-import { checksSchema, validateAllowedTools } from './schema.mjs';
+import { assertDeclaredInput, assertDisjointTargets, copyInstructions, explicitPrompt, treeEntries, workspacePath } from './workspace.mjs';
+import { checksSchema, trialSchema } from './schema.mjs';
 import { readGrade, validateGrade, writeJsonFile } from './results.mjs';
-import { readToolCalls } from './evidence.mjs';
 import { graderRevision } from './suite.mjs';
-import { COMPLETE_STOPS, readVerifiedRecording, restoreEmptyDirectories, sealRecording, verifyRecording } from './recording.mjs';
+import { COMPLETE_STOPS, readVerifiedRecording, restoreEmptyDirectories, sealRecording } from './recording.mjs';
 import { withSessionEnv, sessionStrategy } from './session/persistence.mjs';
 import { runScorer } from 'melusine';
-import { modelFromConfigOptions, modelFromSessionResult } from 'sumo/transcript/acp';
+import { modelFromConfigOptions, modelFromSessionResult, readAcpTranscript, readAcpTranscriptChunks } from 'sumo/transcript/acp';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
-import { createReadStream } from 'node:fs';
-import pidtree from 'pidtree';
-import { setTimeout as delay } from 'node:timers/promises';
-import split2 from 'split2';
+import { terminateTree } from '@a5omic/kill-tree';
+import killProcessGroup from 'kill-process-group';
+import { movePathWithCopyFallback } from '@openclaw/fs-safe/atomic';
+import { isPathInside } from '@openclaw/fs-safe/path';
+import { withTempWorkspace } from '@openclaw/fs-safe/temp';
 import {
-  appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync,
-  realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  appendFileSync, cpSync, createReadStream, lstatSync, mkdirSync, readlinkSync,
+  realpathSync, statSync, writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 const SCHEMA_VERSION = 1;
 const TERM_GRACE_MS = 400;
@@ -110,71 +110,8 @@ const TERM_GRACE_MS = 400;
  * @property {GradeAssertion[]} assertions
  */
 
-function isInside(root, target) {
-  const rel = relative(root, target);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-function realpathOrThrow(path) {
-  try {
-    return realpathSync(path);
-  } catch {
-    throw new Error(`symlink escapes the declared input: ${path}`);
-  }
-}
-
-function assertClosedTree(root) {
-  for (const { path } of treeEntries(root, { staged: true, linksOnly: true })) {
-    const target = realpathOrThrow(path);
-    if (!isInside(root, target)) throw new Error(`symlink escapes the declared input: ${path}`);
-    // Copy dereferences links after applying the filter to their displayed
-    // paths. Reject aliases into subtrees that the closure check skipped.
-    if (relative(root, target).split(sep).some(part => !stagePath(part))) {
-      throw new Error(`symlink targets an excluded directory in the declared input: ${path}`);
-    }
-  }
-}
-
-function assertDeclaredInput(source) {
-  const listed = lstatSync(source);
-  if (listed.isDirectory()) {
-    assertClosedTree(realpathOrThrow(source));
-    return;
-  }
-  if (!listed.isSymbolicLink()) return;
-  const target = realpathOrThrow(source);
-  if (statSync(source).isDirectory()) {
-    assertClosedTree(target);
-    return;
-  }
-  if (!isInside(realpathOrThrow(dirname(source)), target)) {
-    throw new Error(`symlink escapes the declared input: ${source}`);
-  }
-}
-
-function validateOptions(options) {
-  const { task, prompt, fixtures = {}, instructions, mode, result, model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs } = options;
-  if (![task, prompt, result, model, harness].every(value => typeof value === 'string' && value.trim())) {
-    throw new Error('task, prompt, result, model, and harness are required');
-  }
-  if (!['absent', 'explicit', 'discovery', 'present'].includes(mode)) throw new Error('unknown trial mode');
-  if (!instructions && mode !== 'absent') throw new Error('missing instructions');
-  if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2 ** 31 - 1)) {
-    throw new Error('timeoutMs must be a positive number');
-  }
-  validateAllowedTools(allowedTools);
-  if (signal !== undefined && (signal === null || typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
-    || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function')) {
-    throw new Error('signal must be an AbortSignal');
-  }
-  const { persistCodexSession = false, persistSession = harness === 'codex' && persistCodexSession } = options;
-  if (typeof persistSession !== 'boolean') throw new Error('persistSession must be a boolean');
-  if (typeof persistCodexSession !== 'boolean') throw new Error('persistCodexSession must be a boolean');
-  return { task, prompt, fixtures, instructions, mode, result: resolve(result), model, harness, acpx, agentCommand, allowedTools, signal, timeoutMs, persistSession, recordingContext: options.recordingContext, evidenceRoot: options.evidenceRoot };
-}
-
 // Resolve every input before creating the result directory or starting a process.
-function prepareTrial(config) {
+function prepareTrial(config, liveWorkspace) {
   const workspace = join(config.result, 'workspace');
   const staged = [];
   for (const [destination, source] of Object.entries(config.fixtures)) {
@@ -189,28 +126,21 @@ function prepareTrial(config) {
   if (config.instructions) {
     const path = workspacePath(workspace, config.instructions.destination);
     const source = resolve(config.instructions.source);
-    if (config.result === source || config.result.startsWith(source + sep)) {
+    if (isPathInside(source, config.result)) {
       throw new Error('result inside the candidate package');
     }
     instruction = { path, source, destination: config.instructions.destination };
   }
-  const targets = [...staged.map(item => item.path), ...(instruction ? [instruction.path] : [])];
-  for (let i = 0; i < targets.length; i += 1) {
-    for (let j = i + 1; j < targets.length; j += 1) {
-      if (workspacePathsOverlap(targets[i], targets[j])) throw new Error('staged paths overlap');
-    }
-  }
+  assertDisjointTargets([...staged.map(item => item.path), ...(instruction ? [instruction.path] : [])]);
 
-  let entry = null;
   let prompt = config.prompt;
   if (instruction && config.mode !== 'absent') {
     assertDeclaredInput(instruction.source);
     const directory = statSync(instruction.source).isDirectory();
-    const canonical = realpathOrThrow(instruction.source);
-    if (config.result === canonical || config.result.startsWith(canonical + sep)) {
+    const canonical = realpathSync(instruction.source);
+    if (isPathInside(canonical, config.result)) {
       throw new Error('result inside the candidate package');
     }
-    entry = directory ? join(instruction.path, 'SKILL.md') : instruction.path;
     if (directory && !statSync(join(instruction.source, 'SKILL.md')).isFile()) throw new Error('missing candidate SKILL.md');
     if (!directory && (config.mode === 'discovery' || config.mode === 'explicit')) {
       throw new Error('use present for an instruction file');
@@ -219,185 +149,93 @@ function prepareTrial(config) {
 
   mkdirSync(dirname(config.result), { recursive: true });
   mkdirSync(config.result);
-  const liveWorkspace = realpathSync(mkdtempSync(join(tmpdir(), 'project-')));
-  try {
-    for (const item of staged) {
-      const dest = join(liveWorkspace, relative(workspace, item.path));
-      mkdirSync(dirname(dest), { recursive: true });
-      cpSync(item.source, dest, { dereference: true });
-    }
-    if (entry) {
-      const dest = join(liveWorkspace, instruction.destination);
-      mkdirSync(dirname(dest), { recursive: true });
-      cpSync(instruction.source, dest, {
-        recursive: true, dereference: true,
-        filter: stagePath,
-      });
-      if (config.mode === 'explicit') prompt = `Use the skill at ${relative(workspace, entry)}. ${prompt}`;
-    }
-    writeFileSync(join(config.result, 'prompt.txt'), prompt);
-    const timeoutSeconds = config.timeoutMs == null ? 300 : config.timeoutMs / 1000 + 30;
-    const args = ['--model', config.model, '--cwd', liveWorkspace, '--format', 'json', '--timeout', String(timeoutSeconds)];
-    if (config.allowedTools !== undefined) args.push('--allowed-tools', config.allowedTools.join(','));
-    if (config.agentCommand) args.push('--agent', config.agentCommand);
-    else args.push(config.harness);
-    args.push('exec', prompt);
-    const command = config.acpx ?? process.execPath;
-    if (!config.acpx) args.unshift(fileURLToPath(import.meta.resolve('acpx')));
-    return {
-      ...config,
-      workspace: liveWorkspace,
-      evidenceRoot: realpathSync(config.evidenceRoot ?? config.result),
-      prompt,
-      command,
-      args,
-      eventsPath: join(config.result, 'events.jsonl'),
-      stderrPath: join(config.result, 'stderr.txt'),
-    };
-  } catch (error) {
-    rmSync(liveWorkspace, { recursive: true, force: true });
-    throw error;
+  for (const item of staged) {
+    const dest = join(liveWorkspace, relative(workspace, item.path));
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(item.source, dest, { dereference: true });
   }
+  if (instruction && config.mode !== 'absent') {
+    const dest = join(liveWorkspace, instruction.destination);
+    mkdirSync(dirname(dest), { recursive: true });
+    copyInstructions(instruction.source, dest);
+    if (config.mode === 'explicit') prompt = explicitPrompt(prompt, workspace, instruction.destination);
+  }
+  writeFileSync(join(config.result, 'prompt.txt'), prompt);
+  const timeoutSeconds = config.timeoutMs == null ? 300 : config.timeoutMs / 1000 + 30;
+  const args = ['--model', config.model, '--cwd', liveWorkspace, '--format', 'json', '--timeout', String(timeoutSeconds)];
+  if (config.allowedTools !== undefined) args.push('--allowed-tools', config.allowedTools.join(','));
+  if (config.agentCommand) args.push('--agent', config.agentCommand);
+  else args.push(config.harness);
+  args.push('exec', prompt);
+  const command = config.acpx ?? process.execPath;
+  if (!config.acpx) args.unshift(fileURLToPath(import.meta.resolve('acpx')));
+  return {
+    ...config,
+    workspace: liveWorkspace,
+    evidenceRoot: realpathSync(config.evidenceRoot ?? config.result),
+    prompt,
+    command,
+    args,
+    eventsPath: join(config.result, 'events.jsonl'),
+    stderrPath: join(config.result, 'stderr.txt'),
+  };
 }
 
-function createLineParser() {
-  const requests = new Map();
-  let sessionId;
-  let promptStarted = false;
-  const facts = {
-    truncated: false,
-    modelConfirmed: null,
-    stopReason: null,
-    protocolVersion: null,
-    handshakeError: null,
-    promptError: null,
-    sawPrompt: false,
-  };
-  const lines = split2(line => {
-    if (!line.trim()) return;
-    let message;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      facts.truncated = true;
-      return;
+// Some diagnostic fragments omit session IDs. Only these need a model fallback.
+function fragmentModel(transcript, before) {
+  let model = null;
+  let session;
+  for (const exchange of transcript.exchanges) {
+    if ((exchange.responseLine ?? exchange.requestLine) >= before) continue;
+    const { method, request, result, status } = exchange;
+    if (method === 'session/update' && session && session === exchange.sessionId) {
+      model = modelFromConfigOptions(request.params?.update?.configOptions) ?? model;
+    } else if (status === 'completed' && ['session/new', 'session/load', 'session/resume'].includes(method)) {
+      session = exchange.sessionId;
+      model = modelFromSessionResult(result);
+    } else if (status === 'completed' && method === 'session/set_model') {
+      model = modelFromSessionResult(result) ?? request.params?.modelId ?? model;
     }
-    if (!message || typeof message !== 'object') return;
-    if (message.method) {
-      if (message.method === 'session/prompt') promptStarted = true;
-      if (message.method === 'session/update' && !promptStarted && sessionId != null
-          && message.params?.sessionId === sessionId && message.params.update?.sessionUpdate === 'config_option_update') {
-        facts.modelConfirmed = modelFromConfigOptions(message.params.update.configOptions) ?? facts.modelConfirmed;
-      }
-      if (message.id !== undefined) {
-        // The stream merges both ACP peers. Keep an overlapping agent request
-        // from replacing the client request while its response is pending.
-        const pending = requests.get(message.id) ?? [];
-        pending.push(message);
-        requests.set(message.id, pending);
-      }
-      return;
-    }
-    if (message.id === undefined || (!Object.hasOwn(message, 'result') && !Object.hasOwn(message, 'error'))) return;
-    const pending = requests.get(message.id);
-    const request = pending?.pop();
-    if (pending?.length === 0) requests.delete(message.id);
-    const method = request?.method;
-    if (message.error) {
-      const text = message.error?.message ?? 'ACP request failed';
-      if (method === 'initialize' || method === 'session/new' || method === 'session/load' || method === 'session/resume') {
-        facts.handshakeError = facts.handshakeError ?? `${method}: ${text}`;
-      } else if (method === 'session/prompt') facts.promptError = text;
-      return;
-    }
-    const result = message.result;
-    if (method === 'initialize' && Number.isInteger(result?.protocolVersion)) facts.protocolVersion = result.protocolVersion;
-    if (method === 'session/new' || method === 'session/load' || method === 'session/resume') {
-      sessionId = result?.sessionId;
-      const model = modelFromSessionResult(result);
-      if (model) facts.modelConfirmed = model;
-    } else if (method === 'session/set_model') {
-      facts.modelConfirmed = modelFromSessionResult(result) ?? request.params?.modelId ?? facts.modelConfirmed;
-    } else if (method === 'session/set_config_option') {
-      const model = modelFromConfigOptions(result?.configOptions);
-      if (model) facts.modelConfirmed = model;
-    } else if (method === 'session/prompt') {
-      facts.sawPrompt = true;
-      facts.stopReason = typeof result?.stopReason === 'string' ? result.stopReason : null;
-    }
-  }, { decodeStrings: false });
+  }
+  return model;
+}
+
+/** @returns {EventFacts} */
+function eventFacts(transcript) {
+  const turn = transcript.turns.at(-1);
+  const failed = transcript.exchanges.find(exchange => exchange.status === 'failed'
+    && ['initialize', 'session/new', 'session/load', 'session/resume'].includes(exchange.method));
+  const version = transcript.handshake?.protocolVersion;
   return {
-    push: chunk => lines.write(chunk),
-    finish() {
-      lines.end();
-      return facts;
-    },
+    truncated: transcript.truncated,
+    model_confirmed: turn?.sessionId ? turn.model : fragmentModel(transcript, turn?.line ?? Infinity),
+    stop_reason: turn?.stopReason ?? null,
+    protocol_version: Number.isInteger(version) ? version : null,
+    handshake_error: failed ? `${failed.method}: ${failed.error?.message ?? 'ACP request failed'}` : null,
+    prompt_error: turn?.status === 'ambiguous' ? 'ambiguous session/prompt response'
+      : turn?.status === 'failed' ? turn.error?.message ?? 'ACP request failed' : null,
+    saw_prompt: turn?.status === 'completed',
   };
 }
 
 /**
- * Extract trial diagnostics from a streamed ACP transcript. This tolerant
- * parser accepts a valid last line without a newline and marks malformed JSON.
+ * Read diagnostics synchronously. The trial runner uses Sumo's async stream reader.
  * @param {Iterable<string | Uint8Array>} chunks Ordered fragments of the ACP JSON Lines stream.
  * @returns {EventFacts}
  */
 export function parseEventChunks(chunks) {
-  const parser = createLineParser();
-  for (const chunk of chunks) parser.push(chunk);
-  const facts = parser.finish();
-  return {
-    truncated: facts.truncated,
-    model_confirmed: facts.modelConfirmed,
-    stop_reason: facts.stopReason,
-    protocol_version: facts.protocolVersion,
-    handshake_error: facts.handshakeError,
-    prompt_error: facts.promptError,
-    saw_prompt: facts.sawPrompt,
-  };
-}
-
-function emptyFacts() {
-  return createLineParser().finish();
-}
-
-async function descendantPids(root) {
-  // Process enumeration can be unavailable in a sandbox. The owned POSIX group is still signalled.
-  return pidtree(root).catch(() => []);
-}
-
-function signalPid(pid, signal) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let text = '';
   try {
-    process.kill(pid, signal);
+    for (const chunk of chunks) {
+      text += typeof chunk === 'string' ? decoder.decode() + chunk : decoder.decode(chunk, { stream: true });
+    }
+    text += decoder.decode();
+    return eventFacts(readAcpTranscript(text, { allowTruncatedTail: true }));
   } catch (error) {
-    if (error.code !== 'ESRCH') return;
+    if (!(error instanceof SyntaxError) && error.code !== 'ERR_ENCODING_INVALID_ENCODED_DATA') throw error;
+    return { ...eventFacts(readAcpTranscript('')), truncated: true };
   }
-}
-
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code !== 'ESRCH';
-  }
-}
-
-async function terminateOwned(root) {
-  if (!root) return;
-  const group = process.platform !== 'win32' ? -root : null;
-  const owned = new Set([root, ...await descendantPids(root)]);
-  const deliver = signal => {
-    if (group) signalPid(group, signal);
-    for (const pid of owned) if (pid !== root) signalPid(pid, signal);
-    signalPid(root, signal);
-  };
-  deliver('SIGTERM');
-  await delay(TERM_GRACE_MS);
-  for (const pid of [...owned]) {
-    if (pidAlive(pid)) for (const child of await descendantPids(pid)) owned.add(child);
-  }
-  if (group && pidAlive(group)) signalPid(group, 'SIGKILL');
-  for (const pid of owned) if (pidAlive(pid)) signalPid(pid, 'SIGKILL');
 }
 
 /** @returns {TrialRecord} */
@@ -418,15 +256,15 @@ function buildRecord({ prepared, startedAt, startedHr, facts, transport, spawnEr
     terminal = 'failed';
     error = streamError.message;
     processExit = transport.code > 0 ? transport.code : 1;
-  } else if (facts.handshakeError || facts.promptError) {
+  } else if (facts.handshake_error || facts.prompt_error) {
     terminal = 'failed';
-    error = facts.handshakeError || facts.promptError;
+    error = facts.handshake_error || facts.prompt_error;
     processExit = transport.code > 0 ? transport.code : 1;
-  } else if (facts.truncated || !facts.sawPrompt || !COMPLETE_STOPS.has(facts.stopReason)) {
+  } else if (facts.truncated || !facts.saw_prompt || !COMPLETE_STOPS.has(facts.stop_reason)) {
     terminal = 'failed';
     if (facts.truncated) error = 'truncated event stream';
-    else if (facts.stopReason === 'cancelled') error = 'prompt cancelled';
-    else if (facts.sawPrompt) error = `unexpected stop reason: ${facts.stopReason}`;
+    else if (facts.stop_reason === 'cancelled') error = 'prompt cancelled';
+    else if (facts.saw_prompt) error = `unexpected stop reason: ${facts.stop_reason}`;
     else error = 'missing session completion';
     processExit = transport.code > 0 ? transport.code : 1;
   } else if ((transport.code ?? 1) !== 0) {
@@ -441,12 +279,12 @@ function buildRecord({ prepared, startedAt, startedHr, facts, transport, spawnEr
     task: prepared.task,
     mode: prepared.mode,
     model_requested: prepared.model,
-    model_confirmed: facts.modelConfirmed,
+    model_confirmed: facts.model_confirmed,
     harness: prepared.harness,
     session_storage_request: sessionStrategy(prepared.harness, prepared.persistSession),
     allowed_tools: prepared.allowedTools ?? null,
-    protocol_version: facts.protocolVersion,
-    stop_reason: facts.stopReason,
+    protocol_version: facts.protocol_version,
+    stop_reason: facts.stop_reason,
     started_at: startedAt,
     ended_at: new Date().toISOString(),
     elapsed_seconds: Math.round((performance.now() - startedHr) / 10) / 100,
@@ -458,15 +296,15 @@ function buildRecord({ prepared, startedAt, startedHr, facts, transport, spawnEr
   };
 }
 
-function writeRecord(prepared, record) {
+async function writeRecord(prepared, record, calls) {
   const { result, workspace, evidenceRoot } = prepared;
   if (record.terminal_status === 'completed') {
-    const access = readToolCalls(result).find(call => call.status === 'completed' && call.paths.some(path => {
+    const access = calls.find(call => call.status === 'completed' && call.paths.some(path => {
       if (typeof path !== 'string') return false;
       const target = resolve(workspace, path);
       let canonical;
       try { canonical = realpathSync(target); } catch { canonical = target; }
-      return isInside(evidenceRoot, canonical);
+      return isPathInside(evidenceRoot, canonical);
     }));
     if (access) {
       record.terminal_status = 'failed';
@@ -475,14 +313,7 @@ function writeRecord(prepared, record) {
       rememberDiagnostic(prepared.stderrPath, record.error);
     }
   }
-  const archive = join(result, 'workspace');
-  try {
-    renameSync(workspace, archive);
-  } catch (error) {
-    if (error.code !== 'EXDEV') throw error;
-    cpSync(workspace, archive, { recursive: true, verbatimSymlinks: true });
-    rmSync(workspace, { recursive: true });
-  }
+  await movePathWithCopyFallback({ from: workspace, to: join(result, 'workspace') });
   writeJsonFile(join(result, 'run.json'), record);
   if (record.terminal_status !== 'completed') return;
   try {
@@ -512,23 +343,26 @@ function rememberDiagnostic(stderrPath, error) {
  * @throws {Error} Rejects for invalid options, staging failures, or an unwritable archive.
  */
 export async function runTrial(options) {
-  const config = validateOptions(options);
-  return withSessionEnv(config.harness, config.persistSession || config.signal?.aborted, env => runPreparedTrial(config, env));
+  const config = trialSchema.parse(options);
+  config.persistSession ??= config.harness === 'codex' && !!config.persistCodexSession;
+  return withSessionEnv(config.harness, config.persistSession || config.signal?.aborted, env =>
+    withTempWorkspace({ rootDir: tmpdir(), prefix: 'project-' }, async ({ dir }) =>
+      runPreparedTrial(prepareTrial(config, realpathSync(dir)), env)));
 }
 
-async function runPreparedTrial(config, sessionSettings) {
-  const prepared = prepareTrial(config);
+async function runPreparedTrial(prepared, sessionSettings) {
   const startedHr = performance.now();
   const startedAt = new Date().toISOString();
+  let transcript = readAcpTranscript('');
   if (prepared.signal?.aborted) {
     writeFileSync(prepared.eventsPath, '');
     writeFileSync(prepared.stderrPath, 'cancelled\n');
     const record = buildRecord({
-      prepared, startedAt, startedHr, facts: emptyFacts(),
+      prepared, startedAt, startedHr, facts: eventFacts(transcript),
       transport: { code: null, signal: null }, spawnError: null, streamError: null,
       cancelled: true, timedOut: false,
     });
-    writeRecord(prepared, record);
+    await writeRecord(prepared, record, transcript.calls);
     return record;
   }
 
@@ -550,7 +384,13 @@ async function runPreparedTrial(config, sessionSettings) {
     if (cancelled) return;
     cancelled = true;
     timedOut = timeout;
-    killDone = terminateOwned(child.pid);
+    if (!child.pid) return;
+    // Keep the trial's process group covered if enumeration fails or a launcher exits first.
+    killDone = terminateTree(child.pid, { gracePeriodMs: TERM_GRACE_MS })
+      .catch(() => null)
+      .then(report => {
+        if (process.platform !== 'win32' || !report || report.survivors.length) return killProcessGroup(child);
+      });
   };
   const onAbort = () => cancel(false);
   const timer = setTimeout(() => cancel(true), prepared.timeoutMs ?? 330_000);
@@ -566,19 +406,18 @@ async function runPreparedTrial(config, sessionSettings) {
     : null;
   const spawnError = child.pid ? null : transportError;
   let streamError = child.pid ? transportError : null;
-  const parser = createLineParser();
   try {
-    for await (const chunk of createReadStream(prepared.eventsPath)) parser.push(chunk);
+    transcript = await readAcpTranscriptChunks(createReadStream(prepared.eventsPath), { allowTruncatedTail: true });
   } catch (error) {
     streamError ??= error;
   }
   const record = buildRecord({
-    prepared, startedAt, startedHr, facts: parser.finish(),
+    prepared, startedAt, startedHr, facts: eventFacts(transcript),
     transport: { code: result.exitCode, signal: result.signal },
     spawnError, streamError, cancelled, timedOut,
   });
   rememberDiagnostic(prepared.stderrPath, record.terminal_status === 'completed' ? null : record.error);
-  writeRecord(prepared, record);
+  await writeRecord(prepared, record, transcript.calls);
   return record;
 }
 
@@ -592,24 +431,16 @@ export class SetupError extends Error {
   }
 }
 
-/** @param {unknown} error */
-function isSetupError(error) {
-  return error != null && typeof error === 'object'
-    && (('name' in error && error.name === 'SetupError') || ('code' in error && error.code === 'EVAL_SETUP'));
-}
-
 function assertSafeWorkspaceLinks(root) {
   const canonicalRoot = realpathSync(root);
   for (const { path } of treeEntries(root, { linksOnly: true })) {
     if (isAbsolute(readlinkSync(path))) throw new SetupError(`absolute symlink is unsupported in saved workspace: ${path}`);
-    if (!isInside(canonicalRoot, realpathSync(path))) throw new SetupError(`symlink escapes saved workspace: ${path}`);
+    if (!isPathInside(canonicalRoot, realpathSync(path))) throw new SetupError(`symlink escapes saved workspace: ${path}`);
   }
 }
 
 async function invokeAssertion(check, ctx, emptyDirectories) {
-  let copy;
-  try {
-    copy = mkdtempSync(join(tmpdir(), 'acp-evals-grade-'));
+  return withTempWorkspace({ rootDir: tmpdir(), prefix: 'acp-evals-grade-' }, async ({ dir: copy }) => {
     try {
       const source = lstatSync(ctx.workspace, { throwIfNoEntry: false });
       if (source) {
@@ -622,15 +453,14 @@ async function invokeAssertion(check, ctx, emptyDirectories) {
       throw new SetupError(error.message ?? String(error));
     }
     return await check({ ...ctx, workspace: copy, saved: ctx.workspace });
-  } finally {
-    if (copy) rmSync(copy, { recursive: true, force: true });
-  }
+  });
 }
 
 /**
  * Grade a completed recording offline and write its bound grade report.
- * Each named check runs in its own copy. Gaps and malformed scorer results
- * count as setup failures, and later checks still run.
+ * Each named check runs in its own copy. Only a failed Node assertion or a
+ * negative verdict counts as a quality failure. Other errors, gaps and invalid
+ * results count as setup failures. Later checks still run.
  * @param {string} result Trial result directory.
  * @param {TrialChecks} checks Nonempty map of stable check names to functions.
  * @param {GradeOptions} [options]
@@ -656,11 +486,11 @@ export async function gradeTrial(result, checks, options = {}) {
       assertions.push({ name, id: name, passed: true, outcome: 'passed', diagnostic: null, grader_revision: revision });
       continue;
     }
-    const setup = score.outcome === 'gap' || score.outcome === 'invalid_result'
-      || (score.outcome === 'execution_error' && isSetupError(score.error));
-    const diagnostic = score.outcome === 'gap' ? score.gap.reason : score.diagnostic;
+    const outcome = score.outcome === 'assertion_failure' ? 'failed' : 'setup';
+    const diagnostic = (score.outcome === 'gap' ? score.gap.reason : score.diagnostic)
+      || (outcome === 'setup' ? 'Grader error without a message' : 'Assertion failed');
     assertions.push({
-      name, id: name, passed: false, outcome: setup ? 'setup' : 'failed',
+      name, id: name, passed: false, outcome,
       diagnostic, error: diagnostic, grader_revision: revision,
     });
   }
@@ -673,7 +503,7 @@ export async function gradeTrial(result, checks, options = {}) {
     passed: assertions.every(assertion => assertion.outcome === 'passed'),
     assertions,
   };
-  if (verifyRecording(result, options.recordingContext) !== recordingId) throw new Error('trial recording changed during grading');
+  if (readVerifiedRecording(result, options.recordingContext).recordingId !== recordingId) throw new Error('trial recording changed during grading');
   writeJsonFile(join(result, 'grade.json'), report);
   return report;
 }
@@ -689,7 +519,7 @@ export async function gradeTrial(result, checks, options = {}) {
  */
 export function inspectGrade(result, checks, options = {}) {
   result = resolve(result);
-  const recordingId = verifyRecording(result, options.recordingContext);
+  const { recordingId } = readVerifiedRecording(result, options.recordingContext);
   const grade = readGrade(result);
   if (!grade) throw new Error(`missing grade for ${result}`);
   const current = graderRevision(checks, options.revision);

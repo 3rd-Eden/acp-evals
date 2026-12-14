@@ -2,7 +2,8 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import writeFileAtomic from 'write-file-atomic';
-import { verifyRecording } from './recording.mjs';
+import { gradeSchema, safeSegment, savedAttemptSchema, savedCellSchema, savedSuiteSchema } from './schema.mjs';
+import { readVerifiedRecording } from './recording.mjs';
 
 export function readJson(path) {
   try {
@@ -20,10 +21,21 @@ function regularJson(path) {
   return readJson(path);
 }
 
-const safeSegment = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const modes = new Set(['absent', 'explicit', 'discovery', 'present']);
-const statuses = new Set(['planned', 'running', 'interrupted', 'completed', 'failed', 'cancelled']);
 export const SUITE_WRITER_LOCK = '.suite.lock';
+
+export function cellId(caseId, configurationId, mode, repeat) {
+  return `${caseId}__${configurationId}__${mode}__r${repeat}`;
+}
+
+// Counts use the latest attempt. A filtered plan can omit skipped cells.
+export function suiteCounts(cells, skipped = cells.filter(cell => !cell.selected).length) {
+  const counts = { planned: cells.length, completed: 0, failed: 0, cancelled: 0, interrupted: 0, skipped };
+  for (const cell of cells) {
+    const status = cell.attempts.at(-1)?.status;
+    if (['completed', 'failed', 'cancelled', 'interrupted'].includes(status)) counts[status] += 1;
+  }
+  return counts;
+}
 
 export function recordingContext(manifest, cell, attempt) {
   return {
@@ -38,20 +50,19 @@ export function recordingContext(manifest, cell, attempt) {
 }
 
 export function verifyAttempt(manifest, cell, attempt, current = true) {
-  const id = verifyRecording(attempt.result, recordingContext(manifest, cell, attempt));
-  if (attempt.recording_id != null && id !== attempt.recording_id) {
+  const verified = readVerifiedRecording(attempt.result, recordingContext(manifest, cell, attempt));
+  if (attempt.recording_id != null && verified.recordingId !== attempt.recording_id) {
     throw new Error(`recording ID mismatch for ${cell.id}`);
   }
   if (current) {
-    const run = regularJson(join(attempt.result, 'run.json'));
-    const prompt = readFileSync(join(attempt.result, 'prompt.txt'), 'utf8');
+    const { run, prompt } = verified;
     if (run.task !== cell.case_id || run.harness !== cell.harness || run.mode !== cell.mode
       || run.model_requested !== cell.model || prompt !== cell.prompt
       || !isDeepStrictEqual(run.allowed_tools, cell.allowed_tools ?? cell.allowedTools ?? null)) {
       throw new Error(`recording identity mismatch for ${cell.id}`);
     }
   }
-  return id;
+  return verified;
 }
 
 export function readGrade(result) {
@@ -63,16 +74,7 @@ export function readGrade(result) {
 }
 
 export function validateGrade(grade, result) {
-  if (grade.schema_version !== 1 || typeof grade.grader_revision !== 'string'
-    || !Array.isArray(grade.assertions) || !grade.assertions.length
-    || grade.assertions.some(assertion => !assertion || typeof assertion.id !== 'string' || assertion.name !== assertion.id
-      || assertion.grader_revision !== grade.grader_revision || !['passed', 'failed', 'setup'].includes(assertion.outcome)
-      || assertion.passed !== (assertion.outcome === 'passed')
-      || (assertion.passed ? assertion.diagnostic !== null : typeof assertion.diagnostic !== 'string'))
-    || new Set(grade.assertions.map(assertion => assertion.id)).size !== grade.assertions.length
-    || grade.passed !== grade.assertions.every(assertion => assertion.passed)) {
-    throw new Error(`invalid grade for ${result}`);
-  }
+  if (!gradeSchema.safeParse(grade).success) throw new Error(`invalid grade for ${result}`);
 }
 
 export function readBoundGrade(result, recordingId, revision) {
@@ -102,7 +104,7 @@ export function writeSuiteResults(directory, manifest) {
 
 function resolveResult(root, path) {
   if (path == null) return null;
-  if (typeof path !== 'string' || path.split('/').some(part => !safeSegment.test(part) || part === '..')) {
+  if (typeof path !== 'string' || path.split('/').some(part => !safeSegment.test(part))) {
     throw new Error(`invalid suite result path: ${path}`);
   }
   let resolved = root;
@@ -121,35 +123,23 @@ export function localResultPath(root, path) {
   return resolveResult(root, relative(root, resolve(root, path)).split(sep).join('/'));
 }
 
-export function readSuiteResults(directory) {
+/** @param {string} directory
+ * @param {(attempt: import('./suite.mjs').SuiteAttempt, recording: import('./recording.mjs').VerifiedRecording) => void} [onVerified]
+ */
+export function readSuiteResults(directory, onVerified) {
   const root = resolve(directory);
   const saved = regularJson(join(root, 'suite.json'));
   if (!saved) throw new Error(`missing suite results ${root}`);
   // Older manifests stored a comparison view of the same cells.
   const { comparisons, ...manifest } = saved;
-  if (manifest.schema_version !== 1 || manifest.result_root !== '.' || typeof manifest.run_id !== 'string'
-    || !safeSegment.test(manifest.run_id) || !Array.isArray(manifest.cells) || !manifest.cells.length) {
-    throw new Error(`invalid suite results ${root}`);
-  }
-  const cells = new Map();
+  if (!savedSuiteSchema.safeParse(manifest).success) throw new Error(`invalid suite results ${root}`);
+  const cells = new Set();
   const groups = new Map();
   for (const cell of manifest.cells) {
-    if (!cell || typeof cell.case_id !== 'string' || typeof cell.configuration_id !== 'string'
-      || !safeSegment.test(cell.case_id) || !safeSegment.test(cell.configuration_id)
-      || cell.case_id.includes('__') || cell.configuration_id.includes('__')
-      || typeof cell.harness !== 'string' || typeof cell.model !== 'string') {
-      throw new Error('invalid suite cell identity');
-    }
-    const id = `${cell.case_id}__${cell.configuration_id}__${cell.mode}__r${cell.repeat}`;
-    if (cell.id !== id || !safeSegment.test(id) || cells.has(id) || !Array.isArray(cell.attempts) || !cell.attempts.length
-      || !Number.isSafeInteger(cell.repeat) || cell.repeat < 1 || !modes.has(cell.mode) || typeof cell.selected !== 'boolean'
-      || typeof cell.base_prompt !== 'string' || typeof cell.prompt !== 'string'
-      || (cell.mode === 'explicit'
-        ? !cell.prompt.startsWith('Use the skill at ') || !cell.prompt.endsWith(` ${cell.base_prompt}`)
-        : cell.prompt !== cell.base_prompt)) {
-      throw new Error(`invalid suite cell ${id}`);
-    }
-    cells.set(id, cell);
+    if (!savedCellSchema.safeParse(cell).success) throw new Error('invalid suite cell identity');
+    const id = cellId(cell.case_id, cell.configuration_id, cell.mode, cell.repeat);
+    if (cell.id !== id || cells.has(id)) throw new Error(`invalid suite cell ${id}`);
+    cells.add(id);
     const key = `${cell.case_id}__${cell.configuration_id}__r${cell.repeat}`;
     const peer = groups.get(key);
     if (peer && (peer.harness !== cell.harness || peer.model !== cell.model || peer.base_prompt !== cell.base_prompt)) {
@@ -157,9 +147,8 @@ export function readSuiteResults(directory) {
     }
     groups.set(key, cell);
     for (const [index, attempt] of cell.attempts.entries()) {
-      if (!attempt || attempt.attempt !== index + 1 || attempt.result !== `${manifest.run_id}/${id}/attempt-${attempt.attempt}`
-        || !statuses.has(attempt.status)
-        || ((attempt.status === 'completed' || attempt.recording_id != null) && typeof attempt.recording_id !== 'string')) {
+      if (!savedAttemptSchema.safeParse(attempt).success || attempt.attempt !== index + 1
+        || attempt.result !== `${manifest.run_id}/${id}/attempt-${attempt.attempt}`) {
         throw new Error(`invalid suite attempt for ${id}`);
       }
     }
@@ -169,18 +158,16 @@ export function readSuiteResults(directory) {
       throw new Error(`invalid suite cell attempt for ${id}`);
     }
   }
-  const counts = { planned: cells.size, completed: 0, failed: 0, cancelled: 0, interrupted: 0, skipped: 0 };
-  for (const cell of cells.values()) {
-    if (['completed', 'failed', 'cancelled', 'interrupted'].includes(cell.status)) counts[cell.status] += 1;
-    if (cell.selected === false) counts.skipped += 1;
-  }
+  const counts = suiteCounts(manifest.cells);
   if (Object.entries(counts).some(([key, count]) => manifest.counts?.[key] !== count)) {
     throw new Error('invalid suite result counts');
   }
   const resolved = mapPaths(manifest, path => resolveResult(root, path));
   for (const cell of resolved.cells) {
     for (const attempt of cell.attempts) {
-      if (attempt.recording_id != null) verifyAttempt(resolved, cell, attempt, attempt === cell.attempts.at(-1));
+      if (attempt.recording_id == null) continue;
+      const verified = verifyAttempt(resolved, cell, attempt, attempt === cell.attempts.at(-1));
+      onVerified?.(attempt, verified);
     }
   }
   return { ...resolved, result_root: root };

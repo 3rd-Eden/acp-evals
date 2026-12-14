@@ -1,25 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { peerDefaults } from './test-support/capture.mjs';
 
 const checkout = import.meta.dirname;
 const { version, dependencies } = JSON.parse(readFileSync(join(checkout, 'package.json'), 'utf8'));
-const CLEAR = ['ACP_EVAL_MODE', 'ACP_EVAL_BARRIER', 'ACP_EVAL_BARRIER_COUNT', 'ACP_EVAL_HOLD', 'ACP_EVAL_RELEASE', 'ACP_EVAL_PIDS', 'ACP_EVAL_LAUNCH_LOG'];
-
-function childEnv(extra = {}) {
-  const env = { ...process.env };
-  for (const key of CLEAR) delete env[key];
-  return { ...env, ...extra };
-}
 
 test('a packed install runs overlapping trials from a path with spaces', { timeout: 180_000 }, () => {
+  const env = { ...process.env, ...peerDefaults };
   const root = mkdtempSync(join(tmpdir(), 'acp-evals-release-'));
   try {
     const packed = spawnSync('npm', ['pack', '--json', '--pack-destination', root], {
-      cwd: checkout, encoding: 'utf8', env: childEnv(), timeout: 60_000,
+      cwd: checkout, encoding: 'utf8', env, timeout: 60_000,
     });
     assert.equal(packed.status, 0, packed.stderr);
     const archive = JSON.parse(packed.stdout)[0];
@@ -35,10 +30,11 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     const project = join(root, 'space dir');
     mkdirSync(project);
     const peer = join(project, 'local-agent.mjs');
-    cpSync(join(checkout, 'test-support/local-agent.mjs'), peer);
+    // Resolve the test agent's SDK from this checkout, regardless of the consumer's install layout.
+    writeFileSync(peer, `import ${JSON.stringify(import.meta.resolve('./test-support/local-agent.mjs'))};\n`);
     writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'spaced-consumer', private: true }));
     const installed = spawnSync('npm', ['install', '--silent', tarball], {
-      cwd: project, encoding: 'utf8', env: childEnv(), timeout: 120_000,
+      cwd: project, encoding: 'utf8', env, timeout: 120_000,
     });
     assert.equal(installed.status, 0, installed.stderr);
     const installedPackage = JSON.parse(readFileSync(join(project, 'node_modules/acp-evals/package.json'), 'utf8'));
@@ -50,7 +46,7 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
 
     const installedRoot = join(project, 'node_modules/acp-evals');
     const archived = spawnSync(process.execPath, ['--test', join(installedRoot, 'test/recorded-behavior.test.mjs')], {
-      cwd: project, encoding: 'utf8', env: childEnv(), timeout: 30_000,
+      cwd: project, encoding: 'utf8', env, timeout: 30_000,
     });
     assert.equal(archived.status, 0, archived.stdout + archived.stderr);
 
@@ -58,7 +54,7 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
       import assert from 'node:assert/strict';
       import { gradeTrial, planSuite } from 'acp-evals';
       import { suite as agentSuite } from 'acp-evals/examples/agent-task';
-      import { suite as authoringSuite } from 'acp-evals/examples/authoring';
+      import { behaviorSuite, suite as authoringSuite } from 'acp-evals/examples/authoring';
       import { suite as receiptSuite } from 'acp-evals/examples/receipt';
       import { suite as skillSuite } from 'acp-evals/examples/skill';
       import { checks, suite as releaseSuite } from 'acp-evals/examples/release';
@@ -68,6 +64,10 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
       const root = join(process.cwd(), 'release plan');
       const agent = planSuite(agentSuite(config), { resultRoot: join(root, 'agent') });
       const authoring = planSuite(authoringSuite(config), { resultRoot: join(root, 'authoring') });
+      const reviewed = join(root, 'reviewed', 'release');
+      mkdirSync(reviewed, { recursive: true });
+      writeFileSync(join(reviewed, 'SKILL.md'), 'Test skill for planning.');
+      const behavior = planSuite(behaviorSuite(config, reviewed), { resultRoot: join(root, 'behavior') });
       const receipt = planSuite(receiptSuite(config), { resultRoot: join(root, 'receipt') });
       const skill = planSuite(skillSuite(config), { resultRoot: join(root, 'skill') });
       const release = planSuite(releaseSuite(config), { resultRoot: join(root, 'release') });
@@ -81,23 +81,25 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
         node: process.version,
         agent: agent.cells.length,
         authoring: authoring.cells.map(cell => cell.mode),
+        behavior: behavior.cells.map(cell => cell.mode),
         receipt: receipt.cells.map(cell => cell.mode),
         skill: skill.cells.length,
         release: release.cells.map(cell => cell.mode),
       }));
-    `], { cwd: project, encoding: 'utf8', env: childEnv(), timeout: 30_000 });
+    `], { cwd: project, encoding: 'utf8', env, timeout: 30_000 });
     assert.equal(check.status, 0, check.stderr);
     const api = JSON.parse(check.stdout);
     assert.equal(api.node, process.version);
     assert.equal(api.agent, 1);
     assert.deepEqual(api.authoring, ['absent']);
+    assert.deepEqual(api.behavior, ['explicit']);
     assert.deepEqual(api.receipt, ['absent', 'present']);
     assert.equal(api.skill, 4);
     assert.deepEqual(api.release, ['absent', 'present']);
 
     const bin = join(project, 'node_modules/.bin/acp-evals');
     const help = spawnSync(bin, ['--help'], {
-      cwd: project, encoding: 'utf8', env: childEnv(), timeout: 30_000,
+      cwd: project, encoding: 'utf8', env, timeout: 30_000,
     });
     assert.equal(help.status, 0, help.stderr);
     assert.equal(help.stderr, '');
@@ -107,12 +109,13 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     const bundled = join(project, 'bundled.mjs');
     writeFileSync(bundled, "export { suite } from 'acp-evals/examples/instructions';\n");
     const bundledPlan = spawnSync(bin, ['plan', bundled], {
-      cwd: project, encoding: 'utf8', env: childEnv({ HARNESS: 'local', MODEL: 'fixture' }), timeout: 30_000,
+      cwd: project, encoding: 'utf8', env: { ...env, HARNESS: 'local', MODEL: 'fixture' }, timeout: 30_000,
     });
     assert.equal(bundledPlan.status, 0, bundledPlan.stderr);
     assert.deepEqual(bundledPlan.stdout.trimEnd().split('\n'), [
-      'suite instructions', 'selected 5', 'maximum 5', 'case harness model mode repeat',
+      'suite instructions', 'selected 6', 'maximum 6', 'case harness model mode repeat',
       'summarize local fixture absent 1', 'summarize local fixture explicit 1', 'summarize local fixture discovery 1',
+      'headers local fixture discovery 1',
       'receipt local fixture absent 1', 'receipt local fixture present 1',
     ]);
 
@@ -133,7 +136,7 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     `);
     const out = join(project, 'eval results');
     const run = spawnSync(bin, ['run', join(project, 'suite.mjs'), '--out', out, '--concurrency', '2'], {
-      cwd: project, encoding: 'utf8', env: childEnv(), timeout: 30_000,
+      cwd: project, encoding: 'utf8', env, timeout: 30_000,
     });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, '');
@@ -145,7 +148,7 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
       assert.equal(readFileSync(join(out, row.evidence, 'workspace/done.txt'), 'utf8'), 'ok\n');
     }
     const graded = spawnSync(bin, ['grade', join(project, 'suite.mjs'), '--results', out], {
-      cwd: project, encoding: 'utf8', env: childEnv(), timeout: 30_000,
+      cwd: project, encoding: 'utf8', env, timeout: 30_000,
     });
     assert.equal(graded.status, 0, graded.stderr);
 
@@ -154,7 +157,7 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     assert.equal(missing.error.code, 'ENOENT');
     const log = join(project, 'launches.txt');
     const replay = spawnSync(bin, ['report', out, '--format', 'json'], {
-      cwd: project, encoding: 'utf8', env: childEnv({ ACP_EVAL_LAUNCH_LOG: log }), timeout: 30_000,
+      cwd: project, encoding: 'utf8', env: { ...env, ACP_EVAL_LAUNCH_LOG: log }, timeout: 30_000,
     });
     assert.equal(replay.status, 0, replay.stderr);
     assert.deepEqual(JSON.parse(replay.stdout), report);

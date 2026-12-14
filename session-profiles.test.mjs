@@ -5,33 +5,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import mockEnv from 'mocked-env';
 import { parse } from 'jsonc-parser';
 import { sessionStrategy, withSessionEnv } from './session/persistence.mjs';
-
-function setEnv(t, key, value) {
-  const prior = process.env[key];
-  if (value === undefined) delete process.env[key];
-  else process.env[key] = value;
-  t.after(() => {
-    if (prior === undefined) delete process.env[key];
-    else process.env[key] = prior;
-  });
-}
 
 test('overlapping reviews isolate history, preserve settings and remove the private profiles on failure', async t => {
   const base = mkdtempSync(join(tmpdir(), 'acp-profile-test-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  setEnv(t, 'CURSOR_CONFIG_DIR', base);
-  setEnv(t, 'GROK_HOME', base);
-  setEnv(t, 'GROK_AUTH_PATH', undefined);
-  setEnv(t, 'GROK_AUTH', undefined);
-  setEnv(t, 'GROK_SESSION_ID', 'parent');
-  setEnv(t, 'GROK_LEADER_SOCKET', '/original/leader.sock');
-  setEnv(t, 'COPILOT_HOME', base);
-  setEnv(t, 'GEMINI_CLI_HOME', base);
-  setEnv(t, 'GEMINI_API_KEY', 'fixture');
-  setEnv(t, 'GOOGLE_GENAI_USE_GCA', undefined);
-  setEnv(t, 'GOOGLE_GENAI_USE_VERTEXAI', undefined);
+  t.after(mockEnv({
+    CURSOR_CONFIG_DIR: base, GROK_HOME: base, GROK_AUTH_PATH: undefined, GROK_AUTH: undefined,
+    GROK_SESSION_ID: 'parent', GROK_LEADER_SOCKET: '/original/leader.sock',
+    COPILOT_HOME: base, GEMINI_CLI_HOME: base, GEMINI_API_KEY: 'fixture',
+    GOOGLE_GENAI_USE_GCA: undefined, GOOGLE_GENAI_USE_VERTEXAI: undefined,
+  }));
   const config = '{\n// preserve the user setting\n"remoteExport":true,"remoteSessions":true,"custom":"kept",\n}';
   writeFileSync(join(base, 'settings.json'), config);
   writeFileSync(join(base, 'auth.json'), 'account fixture');
@@ -85,15 +71,13 @@ test('overlapping reviews isolate history, preserve settings and remove the priv
 });
 
 test('Gemini keeps other authentication routes on their existing profile', async t => {
-  setEnv(t, 'GEMINI_API_KEY', undefined);
+  t.after(mockEnv({ GEMINI_API_KEY: undefined, GOOGLE_GENAI_USE_GCA: undefined, GOOGLE_GENAI_USE_VERTEXAI: undefined }));
   assert.equal(sessionStrategy('gemini', false), 'adapter-default');
   await withSessionEnv('gemini', false, env => assert.deepEqual(env, {}));
-  setEnv(t, 'GEMINI_API_KEY', 'test');
+  process.env.GEMINI_API_KEY = 'test';
   const home = mkdtempSync(join(tmpdir(), 'gemini-auth-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  setEnv(t, 'GEMINI_CLI_HOME', home);
-  setEnv(t, 'GOOGLE_GENAI_USE_GCA', undefined);
-  setEnv(t, 'GOOGLE_GENAI_USE_VERTEXAI', undefined);
+  t.after(mockEnv({ GEMINI_CLI_HOME: home }));
   assert.equal(sessionStrategy('gemini', false), 'gemini-api-key-private-profile');
   mkdirSync(join(home, '.gemini'));
   writeFileSync(join(home, '.gemini', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'oauth-personal' } } }));
@@ -102,7 +86,7 @@ test('Gemini keeps other authentication routes on their existing profile', async
   writeFileSync(join(home, '.gemini', 'oauth_creds.json'), '{}');
   assert.equal(sessionStrategy('gemini', false), 'adapter-default');
   rmSync(join(home, '.gemini', 'oauth_creds.json'));
-  setEnv(t, 'GOOGLE_GENAI_USE_VERTEXAI', 'true');
+  process.env.GOOGLE_GENAI_USE_VERTEXAI = 'true';
   assert.equal(sessionStrategy('gemini', false), 'adapter-default');
 });
 

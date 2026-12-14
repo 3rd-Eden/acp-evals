@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-
-const agent = [process.execPath, join(import.meta.dirname, '../local-agent.mjs')].map(JSON.stringify).join(' ');
+import { releaseCase } from '../../examples/release.eval.mjs';
+import { localConfiguration } from '../capture.mjs';
 
 export const suite = {
   id: 'usage-gap',
@@ -12,8 +12,8 @@ export const suite = {
   },
   cases: [{
     id: 'release',
-    prompt: 'Prepare release.txt from the changed components: api, web, api.',
-    instructions: { source: join(import.meta.dirname, '../../examples/release-policy.txt'), destination: 'AGENTS.md' },
+    prompt: releaseCase.prompt,
+    instructions: releaseCase.instructions,
     checks: {
       'release file exists': ({ workspace }) => {
         const text = readFileSync(join(workspace, 'release.txt'), 'utf8');
@@ -21,5 +21,5 @@ export const suite = {
       },
     },
   }],
-  configurations: [{ id: 'local', harness: 'local', model: 'fixture', agentCommand: agent }],
+  configurations: [localConfiguration],
 };

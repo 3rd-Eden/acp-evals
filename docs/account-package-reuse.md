@@ -1,12 +1,18 @@
 # Shared package ownership
 
-The runtime uses these published APIs.
+The runtime, examples and tests use these published APIs.
 
 | Dependency | Responsibility |
 |---|---|
 | `sumo/transcript/acp` | Decode captured ACP envelopes, correlate tool calls and filesystem replies, and read model selection. [Sumo #4](https://github.com/3rd-Eden/sumo/pull/4) |
 | `agent-models/rates` | Validate supplied rate cards and estimate cost from available usage. Reported costs take precedence. [agent-models #3](https://github.com/3rd-Eden/agent-models/pull/3) |
 | `melusine` | Invoke each scorer and classify its verdict. The evaluator binds the resulting grade to a verified recording. [Melusine #1](https://github.com/3rd-Eden/melusine/pull/1) |
+| `@openclaw/fs-safe` | Check path containment, manage temporary directories, lock suite writes and move workspaces across volumes. |
+| `execa`, `@a5omic/kill-tree` and `kill-process-group` | Start the transport, direct its output to files and stop the trial processes on timeout or cancellation. |
+| `csv-parse`, `unified`, `remark-parse`, `remark-frontmatter` and `yaml` | Read CSV fields, Markdown blocks and skill metadata in the examples. |
+| `@agentclientprotocol/sdk` | Run the local ACP agent for tests. |
+
+[Sumo 1.4.0](https://github.com/3rd-Eden/sumo/pull/7) reads streamed and saved ACP captures. It matches requests to replies and identifies the model, tool calls and usage for each turn. The evaluator excludes replies that arrive after the prompt ends. It also combines usage reports and reads counters from provider extensions.
 
 Trial design, recording integrity, skill-activation criteria and baseline comparisons belong to acp-evals.
 

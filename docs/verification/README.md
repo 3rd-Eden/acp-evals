@@ -1,6 +1,6 @@
 # Live verification, 7 December 2026
 
-Grok 4.7 through Cursor ACP completed the three skill arms and the two project-policy arms below. Each comparison used the same user task, configuration and fixtures within its case. Each arm ran once. The skill and receipt results came from two suite executions. We replayed all five transcripts and artifacts against the assertions in this checkout without starting a model. The JSON record includes the confirmed model, execution and transcript fingerprints, observed tool counts, output and individual verdicts. [Recorded observations](2026-12-07.json)
+Grok 4.7 through Cursor ACP completed the three skill arms and the two project-policy arms below. Each comparison used the same user task, configuration and fixtures within its case. Each arm ran once. The skill and receipt results came from two suite executions. We replayed all five transcripts and artifacts offline with the checks in use on 7 December 2026. The table and [recorded observations](2026-12-07.json) show those original verdicts.
 
 | Case and mode | Actual output | Tool evidence | Verdict |
 |---|---|---|---|
@@ -28,4 +28,12 @@ The native Grok adapter negotiated ACP v1 on this host. Session creation failed 
 
 From the package checkout, run `npm ci` and `npm test` to replay the four distributed recordings. The archive includes the two receipt trials and the absent and discovery skill trials. The explicit skill result in the table comes from the original live run. [Archived recordings](../../examples/snapshots/grok-4.7/provenance.json)
 
-To capture all five arms afresh, configure the adapter and model, then run `npm run eval -- --out results/instructions` with a new output directory.
+The current summary suite has five checks. On replay, the baseline fails only the check for the format of the last line. Discovery passes all five checks.
+
+To run the five trials in the table with the current checks, configure the adapter and model. Use a new output directory.
+
+```sh
+npm run eval -- --case summarize --case receipt --out results/instructions
+```
+
+Without the two `--case` filters, the suite runs six trials by default. The added `headers` trial asks for the CSV header with the summary skill available in discovery mode.

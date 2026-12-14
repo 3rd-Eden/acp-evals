@@ -13,6 +13,20 @@
     "cancellations": { "value": 0, "denominator": 2 },
     "skipped": { "value": 0, "denominator": 2 }
   },
+  "quality": [
+    {
+      "case_id": "measured", "configuration_id": "local", "harness": "local", "model": "fixture",
+      "mode": "absent", "grader_revision": "example",
+      "passed": { "value": 1, "denominator": 1 },
+      "checks": [{ "id": "output", "passed": { "value": 1, "denominator": 1 }, "failed_trials": [] }]
+    },
+    {
+      "case_id": "unmetered", "configuration_id": "local", "harness": "local", "model": "fixture",
+      "mode": "absent", "grader_revision": "example",
+      "passed": { "value": 0, "denominator": 1 },
+      "checks": [{ "id": "output", "passed": { "value": 0, "denominator": 1 }, "failed_trials": ["unmetered__local__absent__r1"] }]
+    }
+  ],
   "rows": [
     {
       "id": "measured__local__absent__r1",
@@ -25,6 +39,8 @@
       "selected": true,
       "status": "completed",
       "graded": true,
+      "grader_revision": "example",
+      "checks": [{ "id": "output", "passed": true }],
       "passed": 1,
       "failed": 0,
       "total": 1,
@@ -59,6 +75,8 @@
       "selected": true,
       "status": "completed",
       "graded": true,
+      "grader_revision": "example",
+      "checks": [{ "id": "output", "passed": false }],
       "passed": 0,
       "failed": 1,
       "total": 1,
