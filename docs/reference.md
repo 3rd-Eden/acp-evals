@@ -39,7 +39,7 @@ Import these names from `acp-evals`. Paths named `result` refer to **one trial a
 | `planSuite(suite, { resultRoot, filter })` | Validated trial matrix without an adapter launch. |
 | `await runSuite(suite, { resultRoot, concurrency, signal, observer })` | Persisted suite manifest and attempt outcomes. `harnessConcurrency` can cap concurrency per harness. |
 | `await replaySuite(suite, { recordings, filter, prices })` | Report from applying the current checks to a copy of the saved suite. |
-| `buildReport(resultRoot, { filter, prices, gates, baseline })` | Structured counts, rows, comparisons, gate decisions, and observer errors for saved grades. Set `baseline` to an earlier result directory to compare the same activation mode. |
+| `buildReport(resultRoot, { filter, prices, gates, baseline })` | Structured counts, rows, cost totals, comparisons, gate decisions, and observer errors for saved grades. Set `baseline` to an earlier result directory to compare the same activation mode. |
 | `await runTrial(options)` | One attempt’s run metadata. Supply `task`, `prompt`, `mode`, `model`, `harness`, and a fresh `result` path. Inspect `terminal_status` and `process_exit` before grading. |
 | `await gradeTrial(result, checks, { revision })` | Grade bound to the verified recording, also written to `grade.json`. |
 | `inspectGrade(result, checks, { revision })` | Saved grade with a `stale` flag. |
@@ -141,6 +141,12 @@ You can regrade and inspect a single mode. Comparing two modes requires both gra
 Run `acp-evals grade suite.mjs --results dir` without a mode filter to regrade both modes together. The fingerprint covers the grading policy version, check names, function source and the suite’s `graderRevision`. Change `graderRevision` when you change an imported helper or a captured value.
 
 Tool observations and provider usage have different coverage. An absent token count or bill is `null`. A reported zero remains `0`. Effort deltas use treatment minus baseline for comparable passing arms. `treatment_cost_per_success` includes spending on failed attempts. A single pair gives one observation.
+
+`rows[].effort.cost` gives the cost of the latest attempt. Each entry in `rows[].attempts` gives the attempt number, execution status, cost and its source, and `grade_passed`. For selected trials, `grade_passed` is `true` for a passing saved grade, `false` for a saved grade that failed, or `null` when the saved grade is unavailable. Use this field to find the cost of a passing attempt. Other rows have `grade_passed: null`.
+
+`rows[].effort.total_cost` includes all started attempts for that trial, including failures and retries after a change to the trial settings. The top-level `total_cost` covers the selected trials in the current result directory.
+
+Each total lists available amounts by currency in `entries` and counts attempts with unknown cost in `attempts_without_cost`. `value` gives a single sum when every started attempt has cost data in one shared currency. Otherwise it is `null`. The text report shows the amounts by currency and the number of attempts with unknown cost. An attempt that stops before its adapter reports final usage can have a partial amount.
 
 The table shows each trial's tool call count under `calls`. A missing count appears as `unknown`. The `Δ calls` column shows the treatment count minus the baseline count. If the baseline uses 3 calls and the treatment uses 5, the treatment row shows `5` and `+2`. Equal counts give `0`. A dash (`—`) means the comparison is unavailable.
 
