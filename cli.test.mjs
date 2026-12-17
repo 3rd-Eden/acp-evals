@@ -79,6 +79,100 @@ function run(bin, args, { env = { ...process.env, ...peerDefaults }, timeout = 3
   return spawnSync(bin, args, { encoding: 'utf8', env, timeout });
 }
 
+test('reports itemize failed attempts and the passing attempt', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-evals-retry-cost-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const resultRoot = join(root, 'results');
+  const scenario = join(root, 'scenario.json');
+  const suite = {
+    id: 'retry-cost',
+    configurations: [{ ...localConfiguration, agentCommand: localAgent + ' ' + JSON.stringify('--scenario=' + scenario) }],
+    cases: [{ id: 'answer', modes: ['absent'], prompt: 'Answer the question.',
+      checks: { answer: ({ workspace }) => readFileSync(join(workspace, 'answer.txt'), 'utf8') === '42' } }],
+  };
+  function record(amounts, answer, stopReason) {
+    const updates = amounts.map(amount => ({ sessionUpdate: 'usage_update', used: 10, cost: { amount, currency: 'USD' } }));
+    writeFileSync(scenario, JSON.stringify({ updates, stopReason, files: { 'answer.txt': answer } }));
+    return runSuite(suite, { resultRoot });
+  }
+
+  const first = await record([1, 2], '41', 'cancelled');
+  assert.equal(first.cells[0].status, 'failed');
+  assert.equal(buildReport(resultRoot).rows[0].effort.cost.value, 2);
+  suite.cases[0].prompt = 'Try to answer the question again.';
+  await record([3], '41');
+  suite.cases[0].prompt = 'Check the answer before you submit it.';
+  await record([4], '42');
+
+  const report = (...args) => run(process.execPath, [join(checkout, 'cli.mjs'), 'report', resultRoot, ...args]);
+  const result = report('--format', 'json');
+  assert.equal(result.status, 0, result.stderr);
+  const { rows: [row], total_cost } = JSON.parse(result.stdout);
+  assert.equal(row.effort.cost.value, 4);
+  assert.deepEqual(row.attempts.map(({ attempt, status, grade_passed, cost }) => [attempt, status, grade_passed, cost?.value]), [
+    [1, 'failed', null, 2],
+    [2, 'completed', false, 3],
+    [3, 'completed', true, 4],
+  ]);
+  assert.deepEqual(row.effort.total_cost, {
+    value: 9, currency: 'USD', unit: 'USD', entries: [{ value: 9, currency: 'USD' }], attempts_without_cost: 0,
+  });
+  assert.deepEqual(total_cost, row.effort.total_cost);
+  const table = report();
+  assert.equal(table.status, 0, table.stderr);
+  assert.match(table.stdout, /Total cost for selected trials \(9 USD\)/);
+  assert.deepEqual(tableColumns(table.stdout, 'total cost'), [['9 USD']]);
+
+  writeFileSync(join(resultRoot, row.attempts[1].evidence, 'grade.json'), '{}\n');
+  const rebuilt = buildReport(resultRoot);
+  assert.equal(rebuilt.rows[0].attempts[1].grade_passed, null);
+  assert.equal(rebuilt.total_cost.value, 9);
+});
+
+test('report cost totals preserve currencies, unknown costs, and the active selection', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-evals-cost-coverage-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const resultRoot = join(root, 'results');
+  const usage = (amount, currency) => ({ sessionUpdate: 'usage_update', used: 10, cost: { amount, currency } });
+  const scenarios = {
+    free: [usage(0, 'USD')],
+    mixed: [usage(2, 'USD'), usage(3, 'EUR')],
+    unmetered: [{ sessionUpdate: 'usage_update', used: 10, inputTokens: 2, outputTokens: 1, cachedTokens: 0 }],
+  };
+  const configurations = Object.entries(scenarios).map(([id, updates]) => {
+    const path = join(root, `${id}.json`);
+    writeFileSync(path, JSON.stringify({ updates }));
+    return { ...localConfiguration, id, agentCommand: localAgent + ' ' + JSON.stringify('--scenario=' + path) };
+  });
+  const suite = {
+    id: 'cost-coverage',
+    configurations: [...configurations, { ...localConfiguration, id: 'planned' }],
+    cases: [{ id: 'answer', modes: ['absent'], prompt: 'Answer the question.', checks: { answer: () => true } }],
+  };
+  await runSuite(suite, { resultRoot, filter: { configurations: Object.keys(scenarios) }, concurrency: 3 });
+
+  const report = buildReport(resultRoot);
+  assert.deepEqual(report.total_cost, {
+    value: null, currency: null, unit: null, entries: [{ value: 2, currency: 'USD' }, { value: 3, currency: 'EUR' }],
+    attempts_without_cost: 1,
+  });
+  assert.deepEqual(report.rows.find(row => row.configuration_id === 'planned').effort.total_cost.entries, []);
+  assert.match(renderTable(report), /Total cost for selected trials \(2 USD, 3 EUR, unknown for 1 attempt\)/);
+
+  const partial = buildReport(resultRoot, { filter: { configurations: ['free', 'unmetered'] } });
+  assert.deepEqual(partial.total_cost, {
+    value: null, currency: null, unit: null, entries: [{ value: 0, currency: 'USD' }], attempts_without_cost: 1,
+  });
+  const free = buildReport(resultRoot, { filter: { configurations: ['free'] } });
+  assert.equal(free.total_cost.value, 0);
+
+  const prices = { source: 'framework test', date: '2026-12-01', currency: 'USD', per: 1,
+    models: { fixture: { input: 1, output: 2, cached: 0 } } };
+  const estimated = buildReport(resultRoot, { filter: { configurations: ['free', 'unmetered'] }, prices });
+  assert.equal(estimated.total_cost.value, 4);
+  assert.equal(estimated.rows.find(row => row.configuration_id === 'unmetered').attempts[0].cost.provenance.kind, 'estimate');
+});
+
 test('quality counts repeats once per trial and links each failure to its evidence', async t => {
   const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-quality-'));
   t.after(() => rmSync(resultRoot, { recursive: true, force: true }));

@@ -25,10 +25,32 @@ function evidencePath(root, result) {
   return relative(root, result).split(sep).join('/');
 }
 
+/** @param {{status: import('./suite.mjs').TrialStatus, cost: import('./evidence.mjs').Cost|null}[]} attempts */
+function totalCostOf(attempts) {
+  /** @type {Map<string, number>} */
+  const amounts = new Map();
+  let attemptsWithoutCost = 0;
+  for (const { status, cost } of attempts) {
+    if (status === 'planned') continue;
+    const entries = cost?.entries ?? (cost?.value == null ? [] : [cost]);
+    if (!entries.length) attemptsWithoutCost += 1;
+    for (const { currency, value } of entries) {
+      amounts.set(currency, (amounts.get(currency) ?? 0) + value);
+    }
+  }
+  const entries = Array.from(amounts, ([currency, amount]) => ({
+    value: Number.isFinite(amount) ? amount : null, currency,
+  }));
+  const total = attemptsWithoutCost === 0 && entries.length === 1 ? entries[0] : null;
+  const currency = total?.value == null ? null : total.currency;
+  return { value: total?.value ?? null, currency, unit: currency, entries, attempts_without_cost: attemptsWithoutCost };
+}
+
 function rowFor(root, cell, pairs, evidence) {
   const attempt = cell.attempts?.at(-1) ?? null;
   const result = cell.result ?? attempt?.result ?? null;
-  const grade = cell.selected !== false && attempt?.status === 'completed'
+  const selected = cell.selected !== false;
+  const grade = selected && attempt?.status === 'completed'
     ? evidence.grade(attempt, cell.grader_fingerprint) : null;
   const telemetry = evidence.telemetry(attempt);
   const status = cell.selected === false && (cell.status === 'planned' || cell.status == null) ? 'skipped' : cell.status;
@@ -46,6 +68,23 @@ function rowFor(root, cell, pairs, evidence) {
   if (pair?.reason === 'grader_mismatch') {
     diagnostics.push(`Cannot compare ${cell.id} with ${pair.baseline.mode} because the grader versions differ. Regrade both modes with the same suite.`);
   }
+  const attempts = (cell.attempts ?? []).map(item => {
+    const observed = evidence.telemetry(item);
+    let gradePassed = item === attempt ? grade?.passed ?? null : null;
+    if (selected && item !== attempt) {
+      try {
+        gradePassed = evidence.grade(item)?.passed ?? null;
+      } catch {
+        // A historical grade can fail validation. The recording still supplies its cost.
+      }
+    }
+    return {
+      attempt: item.attempt, status: item.status, evidence: evidencePath(root, item.result),
+      grade_passed: gradePassed,
+      peak_context_used: observed?.peak_context_used.value ?? null,
+      cost: observed?.cost ?? null,
+    };
+  });
   return {
     id: cell.id,
     case_id: cell.case_id,
@@ -54,7 +93,7 @@ function rowFor(root, cell, pairs, evidence) {
     model: cell.model,
     mode: cell.mode,
     repeat: cell.repeat,
-    selected: cell.selected !== false,
+    selected,
     status,
     graded: Boolean(grade),
     grader_revision: grade?.grader_revision ?? null,
@@ -66,13 +105,7 @@ function rowFor(root, cell, pairs, evidence) {
     execution_error: status === 'failed' ? (attempt?.error || cell.error || 'execution failed') : null,
     diagnostics,
     evidence: evidencePath(root, result),
-    attempts: (cell.attempts ?? []).map(item => {
-      const observed = evidence.telemetry(item);
-      return {
-        attempt: item.attempt, status: item.status, evidence: evidencePath(root, item.result),
-        peak_context_used: observed?.peak_context_used.value ?? null,
-      };
-    }),
+    attempts,
     effort: {
       duration: { value: telemetry?.duration.value ?? null, unit: 's' },
       tool_calls: { value: telemetry?.tool_calls.value ?? null, unit: 'count' },
@@ -86,6 +119,7 @@ function rowFor(root, cell, pairs, evidence) {
         currency: telemetry?.cost.currency ?? null,
         unit: telemetry?.cost.currency ?? null,
       },
+      total_cost: totalCostOf(attempts),
       comparable,
       tool_call_delta: comparable ? pair.effort.tool_calls.delta : null,
       cost_delta: comparable ? pair.effort.cost.delta : null,
@@ -207,12 +241,13 @@ function countsOf(rows) {
 
 /**
  * Verify saved suite results and build a versioned report with trial rows, counts and their
- * denominators, treatment comparisons, and evaluated gates. Evidence paths are relative to the
- * result directory. Durations use seconds, input and context use tokens, and costs retain currency.
+ * denominators, treatment comparisons, and evaluated gates. The total cost includes the attempt
+ * history of selected trials. Evidence paths are relative to the result directory. Durations use
+ * seconds, input and context use tokens, and costs retain currency.
  * @param {string} resultRoot Directory containing `suite.json` and trial recordings.
  * @param {{filter?: TrialFilter|null, prices?: PriceTable, gates?: Gates|null, baseline?: string}} [options] Optional
  *   selection and price table. Gates default to the suite manifest, then `gates.json`, then `{}`.
- * @returns {{schema_version: 1, suite_id: string, run_id: string, baseline_run_id?: string, suite_status: string, counts: ReturnType<typeof countsOf>, quality: ReturnType<typeof summarizeQuality>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
+ * @returns {{schema_version: 1, suite_id: string, run_id: string, baseline_run_id?: string, suite_status: string, counts: ReturnType<typeof countsOf>, total_cost: ReturnType<typeof totalCostOf>, quality: ReturnType<typeof summarizeQuality>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
  * @throws {Error} Results, bound grades, filters, or gate options are invalid, or the filter matches no selected trials.
  */
 export function buildReport(resultRoot, options = {}) {
@@ -234,6 +269,7 @@ export function buildReport(resultRoot, options = {}) {
     ...(baseline ? { baseline_run_id: baseline.run_id } : {}),
     suite_status: manifest.suite_status,
     counts: countsOf(rows),
+    total_cost: totalCostOf(rows.filter(row => row.selected).flatMap(row => row.attempts)),
     quality: summarizeQuality(rows),
     rows,
     comparisons,
@@ -248,14 +284,22 @@ function callDeltaText(effort) {
   return delta > 0 ? `+${delta}` : String(delta);
 }
 
+/** @param {ReturnType<typeof totalCostOf>} [cost] */
+function totalCostText(cost) {
+  const amounts = (cost?.entries ?? []).map(({ value, currency }) => `${value ?? 'unknown'} ${currency}`);
+  const missing = cost?.attempts_without_cost;
+  if (missing) amounts.push(`unknown for ${missing} ${missing === 1 ? 'attempt' : 'attempts'}`);
+  return amounts.join(', ') || '—';
+}
+
 /**
- * Render a report's trial rows, evidence paths, and diagnostics as a human-readable table.
- * @param {{rows: ReturnType<typeof rowFor>[], gates?: GateEvaluation, counts?: ReturnType<typeof countsOf>, quality?: ReturnType<typeof summarizeQuality>}} report Built report or its row collection.
+ * Render a report's trial rows, costs, evidence paths, and diagnostics as a human-readable table.
+ * @param {{rows: ReturnType<typeof rowFor>[], gates?: GateEvaluation, counts?: ReturnType<typeof countsOf>, quality?: ReturnType<typeof summarizeQuality>, total_cost?: ReturnType<typeof totalCostOf>}} report Built report or its row collection.
  * @returns {string} Table and annotations with a trailing newline.
  */
 export function renderTable(report) {
   const table = new Table({
-    head: ['case', 'harness', 'model', 'mode', 'passed', 'errors', 'calls', 'Δ calls', 'peak tokens', 'Δ peak'],
+    head: ['case', 'harness', 'model', 'mode', 'passed', 'errors', 'calls', 'Δ calls', 'peak tokens', 'Δ peak', 'total cost'],
     style: { compact: true },
   });
   for (const row of report.rows) {
@@ -270,6 +314,7 @@ export function renderTable(report) {
       callDeltaText(row.effort),
       row.effort.peak_context_used?.value ?? 'unknown',
       row.effort.peak_context_delta ?? '—',
+      totalCostText(row.effort.total_cost),
     ]);
   }
   const lines = [];
@@ -280,6 +325,10 @@ export function renderTable(report) {
       : 'No selected trials have a complete grade.');
     const incomplete = attempted.denominator - passed.denominator;
     if (incomplete) lines.push(`Selected trials without a complete grade: ${incomplete}`);
+  }
+  const cost = report.total_cost;
+  if (cost?.entries.length || cost?.attempts_without_cost) {
+    lines.push(`Total cost for selected trials (${totalCostText(cost)})`);
   }
   lines.push(table.toString());
   for (const group of report.quality ?? []) {
