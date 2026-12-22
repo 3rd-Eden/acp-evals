@@ -2,6 +2,26 @@
 
 Choose an observable outcome before writing the prompt. Make a separate check for each claim. The [summary case](../examples/skill.eval.mjs) checks the original input, component counts, numeric total, last-line format and a completed ACP edit to the exact `summary.txt` path. Both modes in the [recorded suite](../examples/snapshots/grok-4.7/skill.eval.mjs) use these checks.
 
+## Test a correction
+
+Keep each user message separate. Add this case to a suite with Node's strict assertion module imported as `assert`.
+
+```js
+{
+  id: 'edit',
+  turns: [
+    { prompt: 'Reply with the meeting day only. It is Monday.' },
+    { prompt: 'Correction, it is Friday. Give only the day.' },
+  ],
+  checks: {
+    draft: ({ turns }) => assert.equal(turns[0].reply.trim(), 'Monday'),
+    correction: ({ turns }) => assert.equal(turns[1].reply.trim(), 'Friday'),
+  },
+}
+```
+
+The agent receives each message after it completes the previous turn. Check earlier actions through `turns[i].calls`. The saved workspace shows only the final state. Changing any message invalidates that conversation. Use the [refresh plan](reference.md#plan-a-refresh) before requesting a fresh sample.
+
 ## Define the task
 
 Put the following in `suite.mjs` next to your `skills/summarize/` directory and a fixture named `input.csv` whose counts total 42. The agent sees the prompt and the staged files. The grader runs afterward.

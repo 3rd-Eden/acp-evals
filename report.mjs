@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { cellId, readJson, readSuiteResults } from './results.mjs';
 import { selectTrials } from './selection.mjs';
 import { join, relative, sep } from 'node:path';
@@ -247,7 +248,7 @@ function countsOf(rows) {
  * @param {string} resultRoot Directory containing `suite.json` and trial recordings.
  * @param {{filter?: TrialFilter|null, prices?: PriceTable, gates?: Gates|null, baseline?: string}} [options] Optional
  *   selection and price table. Gates default to the suite manifest, then `gates.json`, then `{}`.
- * @returns {{schema_version: 1, suite_id: string, run_id: string, baseline_run_id?: string, suite_status: string, counts: ReturnType<typeof countsOf>, total_cost: ReturnType<typeof totalCostOf>, quality: ReturnType<typeof summarizeQuality>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
+ * @returns {{schema_version: 1, purpose?: string, suite_id: string, run_id: string, baseline_run_id?: string, suite_status: string, counts: ReturnType<typeof countsOf>, total_cost: ReturnType<typeof totalCostOf>, quality: ReturnType<typeof summarizeQuality>, rows: ReturnType<typeof rowFor>[], comparisons: ReturnType<typeof compareArms>, gates: GateEvaluation, observer_errors: {error: string}[]}} The versioned report.
  * @throws {Error} Results, bound grades, filters, or gate options are invalid, or the filter matches no selected trials.
  */
 export function buildReport(resultRoot, options = {}) {
@@ -264,6 +265,7 @@ export function buildReport(resultRoot, options = {}) {
   const gates = evaluateGates(rows, comparisons.pairs, options.gates ?? manifest.gates ?? readJson(join(resultRoot, 'gates.json')) ?? {});
   return {
     schema_version: 1,
+    ...(existsSync(join(resultRoot, 'iteration.json')) ? { purpose: 'development' } : {}),
     suite_id: manifest.suite_id,
     run_id: manifest.run_id,
     ...(baseline ? { baseline_run_id: baseline.run_id } : {}),
@@ -294,7 +296,7 @@ function totalCostText(cost) {
 
 /**
  * Render a report's trial rows, costs, evidence paths, and diagnostics as a human-readable table.
- * @param {{rows: ReturnType<typeof rowFor>[], gates?: GateEvaluation, counts?: ReturnType<typeof countsOf>, quality?: ReturnType<typeof summarizeQuality>, total_cost?: ReturnType<typeof totalCostOf>}} report Built report or its row collection.
+ * @param {{purpose?: string, rows: ReturnType<typeof rowFor>[], gates?: GateEvaluation, counts?: ReturnType<typeof countsOf>, quality?: ReturnType<typeof summarizeQuality>, total_cost?: ReturnType<typeof totalCostOf>}} report Built report or its row collection.
  * @returns {string} Table and annotations with a trailing newline.
  */
 export function renderTable(report) {
@@ -318,6 +320,7 @@ export function renderTable(report) {
     ]);
   }
   const lines = [];
+  if (report.purpose === 'development') lines.push('Development trial. Exclude from acceptance results.');
   if (report.counts) {
     const { passed, attempted } = report.counts;
     lines.push(passed.denominator

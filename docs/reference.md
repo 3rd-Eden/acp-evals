@@ -6,8 +6,9 @@ Run `npx acp-evals <command> --help` for accepted flags. A suite path names a tr
 
 | Command | Starts a model? | Result |
 |---|---|---|
-| `plan suite.mjs` | No | Prints the selected trials and the maximum trial count. |
-| `record suite.mjs --out dir` | Yes, for new attempts | Captures model turns, grades them, and writes suite and report files. `run` is an alias. |
+| `plan suite.mjs` | No | Shows the selected trials, maximum trial count, refresh count and historical cost estimate. |
+| `iterate suite.mjs --baseline dir --case id --model name` | Only with `--record --out NEW_DIR` | Replays one compatible trial or previews the change. |
+| `record suite.mjs --out dir` | Yes, for new attempts | Captures model turns, grades them, and writes suite and report files. The former run alias is disabled. |
 | `replay suite.mjs --recordings dir` | No | Verifies the source, grades a disposable copy, and prints the report. Use this in CI. |
 | `grade suite.mjs --results dir` | No | Updates the grades and report **in place**. |
 | `report dir --format json` | No | Reads saved grades and emits a report on stdout. |
@@ -30,12 +31,22 @@ Recording and in-place grading hold `.suite.lock` until the report is written. A
 
 The runner records `process_exit` as `124` for a timeout and `130` for cancellation. On POSIX, the runner gives the process tree 400 ms to stop before it forces the remaining processes to exit. If the runner cannot list descendants, it can stop the trial's process group immediately. In that case, a child that started a separate process group can survive.
 
+## Plan a refresh
+
+Use `plan --baseline DIR` or `plan --out DIR` with the same filters as a proposed recording. Both read saved results without writing. Use `--format json` for the queue. `reusable` includes failed assertions and grader changes. `stale` identifies changed inputs. `missing` has no completed trial. `blocked` means a terminal failure will not retry automatically. An incompatible or corrupt baseline stops the preview.
+
+`sessions` and `prompts` count the requests needed to refresh selected trials. Internal model calls can vary. `estimate.currencies` sums historical costs for those trials by currency. `--prices FILE` can price saved usage. `estimate.unknown` counts trials without a usable previous cost. These figures cannot predict a subscription percentage.
+
+`iterate` requires one case, one model or configuration and one matching trial. Repeat defaults to 1. Add `--mode` when needed. Offline replay uses a disposable copy. A stale or missing trial returns a preview with no current verdict. Explicit recording always samples that trial once, even if it matches. Use a new sibling directory. A missing baseline gives no earlier verdict or cost estimate. `iteration.json` stores the previous and current checks, grader information and evidence path. Development reports stay separate from acceptance. A changed prompt or grader limits the comparison.
+
 ## JavaScript API
 
 Import these names from `acp-evals`. Paths named `result` refer to **one trial attempt**. `resultRoot` and `recordings` refer to the **suite directory** containing `suite.json`.
 
 | Call | What the caller gets |
 |---|---|
+| `planIncremental(suite, { resultRoot, filter, prices })` | Read-only refresh plan and estimated costs. |
+| `await iterateSuite(suite, { baseline, filter, prices })` | Preview or replay one trial. Supply `record: true` and a fresh `resultRoot` only on request. |
 | `planSuite(suite, { resultRoot, filter })` | Validated trial matrix without an adapter launch. |
 | `await runSuite(suite, { resultRoot, concurrency, signal, observer })` | Persisted suite manifest and attempt outcomes. `harnessConcurrency` can cap concurrency per harness. |
 | `await replaySuite(suite, { recordings, filter, prices })` | Report from applying the current checks to a copy of the saved suite. |
@@ -98,6 +109,10 @@ For older recordings, `grade` and `replay` first check the original replay finge
 Each setup error increases the row's `grader_setup_errors` count. The report excludes that check from quality counts, improvements and regressions. The CLI exits `2` even when `allowFailure` includes the mode. [Migrate existing checks](authoring.md#migrate-existing-checks)
 
 ## Check the prompted turn
+
+Supply exactly one of `prompt` or `turns`. A conversation has at least two objects with a nonempty `prompt` each. It uses the bundled ACP runtime. Custom `acpx` executables support single prompts only. The timeout covers the whole session. Explicit skill instructions apply to the first prompt. Verification checks the order, text, session ID, activity, model evidence and completion of each turn.
+
+Checks receive `turns` with each `prompt`, combined text `reply`, `updates`, `calls` and `stopReason`. The workspace contains the final state. `readTurnUpdates` and `readToolCalls` select the last turn. `skillActivation` checks all recorded turns. `readTelemetry` counts conversation prompts and tool calls, sums complete prompt usage and uses the latest session cost snapshot.
 
 For a recorded trial, `readToolCalls`, `skillActivation`, `readTelemetry` and the receipt example use only the session that received the prompt. The turn starts with the `session/prompt` request and ends with its response. The runner matches replies to file requests within that turn. It ignores updates from other sessions and activity outside the turn. Duration still measures the full attempt.
 

@@ -371,7 +371,7 @@ test('console progress, exit precedence, and the example report stay explicit', 
 test('CLI uses command-specific options, typed values, and repeatable filters', () => {
   const cli = (...args) => run(process.execPath, [join(checkout, 'cli.mjs'), ...args]);
   const suite = join(suites, 'finish-order.mjs');
-  const help = cli('run', suite, '--help');
+  const help = cli('record', suite, '--help');
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /--out <dir>/);
   assert.doesNotMatch(help.stdout, /--format/);
@@ -391,12 +391,12 @@ test('CLI uses command-specific options, typed values, and repeatable filters', 
     [['plan', suite, 'extra'], /too many arguments/],
     [['plan', suite, '--repeat', '0'], /Expected a positive integer/],
     [['plan', suite, '--out='], /Expected a non-empty path/],
-    [['plan', suite, '--format', 'json'], /unknown option '--format'/],
-    [['run', suite], /required option '--out <dir>' not specified/],
-    [['run', suite, '--out'], /option '--out <dir>' argument missing/],
-    [['run', suite, '--out='], /Expected a non-empty path/],
-    [['run', suite, '--out', 'unused', '--concurrency', '1.5'], /Expected a positive integer/],
-    [['run', 'missing-suite.mjs', '--out', 'unused', '--reporter='], /Expected a non-empty path/],
+    [['plan', suite, '--format', 'bad'], /Allowed choices are json, text/],
+    [['record', suite], /required option '--out <dir>' not specified/],
+    [['record', suite, '--out'], /option '--out <dir>' argument missing/],
+    [['record', suite, '--out='], /Expected a non-empty path/],
+    [['record', suite, '--out', 'unused', '--concurrency', '1.5'], /Expected a positive integer/],
+    [['record', 'missing-suite.mjs', '--out', 'unused', '--reporter='], /Expected a non-empty path/],
     [['grade', suite], /required option '--results <dir>' not specified/],
     [['report', ''], /Expected a non-empty path/],
     [['report', 'results', '--prices='], /Expected a non-empty path/],
@@ -456,7 +456,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.doesNotMatch(filtered.stdout, /fast local/);
 
   const out = join(work, 'baseline');
-  const live = run(bin, ['run', baseline, '--out', out, '--concurrency', '2']);
+  const live = run(bin, ['record', baseline, '--out', out, '--concurrency', '2']);
   assert.equal(live.status, 0, live.stderr);
   assert.equal(live.stdout, '');
   assert.match(live.stderr, /diagnostic:/);
@@ -508,7 +508,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(existsSync(log), false);
 
   const orderOut = join(work, 'order');
-  const ordered = run(bin, ['run', order, '--out', orderOut, '--concurrency', '2'], { env: { ...process.env, ...peerDefaults, CI: 'true' } });
+  const ordered = run(bin, ['record', order, '--out', orderOut, '--concurrency', '2'], { env: { ...process.env, ...peerDefaults, CI: 'true' } });
   assert.equal(ordered.status, 0, ordered.stderr);
   assert.equal(ordered.stdout, '');
   const events = ordered.stderr.split('\n');
@@ -521,14 +521,14 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.deepEqual(orderReport.rows.map(row => row.case_id), ['slow', 'fast']);
 
   const strictOut = join(work, 'strict');
-  const strictRun = run(bin, ['run', strict, '--out', strictOut, '--concurrency', '2']);
+  const strictRun = run(bin, ['record', strict, '--out', strictOut, '--concurrency', '2']);
   assert.equal(strictRun.status, 1, strictRun.stderr);
   const strictReport = JSON.parse(readFileSync(join(strictOut, 'report.json'), 'utf8'));
   assert.equal(strictReport.gates.met, false);
   assert.equal(strictReport.gates.results.some(item => item.reason === 'assertion_failed' && item.mode === 'absent'), true);
 
   const usageOut = join(work, 'usage');
-  const usageRun = run(bin, ['run', usage, '--out', usageOut, '--concurrency', '2']);
+  const usageRun = run(bin, ['record', usage, '--out', usageOut, '--concurrency', '2']);
   assert.equal(usageRun.status, 1, usageRun.stderr);
   assert.deepEqual(tableColumns(usageRun.stderr, 'calls', 'Δ calls'), [['unknown', '—'], ['unknown', '—']]);
   const usageReport = JSON.parse(readFileSync(join(usageOut, 'report.json'), 'utf8'));
@@ -536,7 +536,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(usageReport.gates.results.some(item => item.reason === 'missing_metric'), true);
 
   const invalidLog = join(work, 'invalid-launches.txt');
-  const invalid = run(bin, ['run', order, '--out', join(work, 'invalid'), '--case', 'missing'], {
+  const invalid = run(bin, ['record', order, '--out', join(work, 'invalid'), '--case', 'missing'], {
     env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: invalidLog },
   });
   assert.equal(invalid.status, 2, invalid.stderr);
@@ -549,7 +549,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
 
   const invalidPrices = join(work, 'invalid-prices.json');
   writeFileSync(invalidPrices, '{}\n');
-  const badPrices = run(bin, ['run', order, '--out', join(work, 'bad-prices'), '--prices', invalidPrices], {
+  const badPrices = run(bin, ['record', order, '--out', join(work, 'bad-prices'), '--prices', invalidPrices], {
     env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: invalidLog },
   });
   assert.equal(badPrices.status, 2, badPrices.stderr);
@@ -557,7 +557,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(existsSync(invalidLog), false);
 
   const thrownOut = join(work, 'thrown');
-  const thrown = run(bin, ['run', strict, '--out', thrownOut, '--concurrency', '2', '--reporter', throwing]);
+  const thrown = run(bin, ['record', strict, '--out', thrownOut, '--concurrency', '2', '--reporter', throwing]);
   assert.equal(thrown.status, 2, thrown.stderr);
   assert.match(thrown.stderr, /reporter blew up/);
   const thrownReport = JSON.parse(readFileSync(join(thrownOut, 'report.json'), 'utf8'));
@@ -565,7 +565,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(existsSync(join(thrownOut, thrownReport.rows[0].evidence, 'workspace')), true);
 
   const errorOut = join(work, 'error');
-  const errored = run(bin, ['run', strict, '--out', errorOut], { env: { ...process.env, ...peerDefaults, ACP_EVAL_MODE: 'error' } });
+  const errored = run(bin, ['record', strict, '--out', errorOut], { env: { ...process.env, ...peerDefaults, ACP_EVAL_MODE: 'error' } });
   assert.equal(errored.status, 2, errored.stderr);
   const errorReport = JSON.parse(readFileSync(join(errorOut, 'report.json'), 'utf8'));
   assert.ok(errorReport.counts.execution_errors.value > 0);
@@ -573,7 +573,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
 
   const interruptOut = join(work, 'interrupt');
   const interruptLog = join(work, 'interrupt-launches.txt');
-  const child = spawn(bin, ['run', baseline, '--out', interruptOut, '--concurrency', '1'], {
+  const child = spawn(bin, ['record', baseline, '--out', interruptOut, '--concurrency', '1'], {
     env: { ...process.env, ...peerDefaults,
       ACP_EVAL_MODE: 'delay',
       ACP_EVAL_HOLD: '1',
@@ -668,7 +668,7 @@ test('grade persists selected gates and filtered reports use selected rows for e
       ], configurations: [{ id: 'local', harness: 'local', model: 'fixture', agentCommand: ${JSON.stringify(localAgent)} }],
     };\n`);
   writeSuite({ allowFailure: ['absent'] }, '{ expected: () => true }');
-  const executed = run(process.execPath, [join(checkout, 'cli.mjs'), 'run', suitePath, '--out', resultRoot]);
+  const executed = run(process.execPath, [join(checkout, 'cli.mjs'), 'record', suitePath, '--out', resultRoot]);
   assert.equal(executed.status, 0, executed.stderr);
   const manifest = JSON.parse(readFileSync(join(resultRoot, 'suite.json'), 'utf8'));
   const one = manifest.cells.find(cell => cell.case_id === 'one');
@@ -702,7 +702,7 @@ test('a relocated suite replays offline and refuses swapped recordings', { timeo
   const bin = join(checkout, 'cli.mjs');
   const suitePath = join(suites, 'finish-order.mjs');
   const original = join(root, 'original');
-  const captured = run(process.execPath, [bin, 'run', suitePath, '--out', original, '--concurrency', '2']);
+  const captured = run(process.execPath, [bin, 'record', suitePath, '--out', original, '--concurrency', '2']);
   assert.equal(captured.status, 0, captured.stderr);
   const expected = JSON.parse(readFileSync(join(original, 'report.json'), 'utf8'));
 

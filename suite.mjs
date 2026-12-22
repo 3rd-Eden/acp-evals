@@ -1,3 +1,4 @@
+import { readTelemetry } from './evidence.mjs';
 import { sessionStrategy } from './session/persistence.mjs';
 import { suiteOptionsSchema, suiteSchema, validateQualityModes } from './schema.mjs';
 import pLimit from 'p-limit';
@@ -50,6 +51,7 @@ import { isDeepStrictEqual } from 'node:util';
  * @property {TrialMode} mode
  * @property {number} repeat 1-based repeat number.
  * @property {boolean} selected Whether the trial matches the active filter.
+ * @property {Array<{prompt:string}>} [turns]
  * @property {string} base_prompt
  * @property {string} prompt Prompt sent to the agent, including explicit instructions for explicit mode.
  * @property {string[] | null} allowed_tools
@@ -169,6 +171,7 @@ function validateDestinations(fixtures, destination, modes) {
 function prepareSuite(input) {
   const suite = suiteSchema.parse(input);
   const cases = suite.cases.map(item => {
+    if (item.turns && suite.configurations.some(config => config.acpx)) throw new Error('Custom acpx executables do not support conversations');
     const instruction = resolveKind(item.instructions, item.id);
     const applicable = APPLICABLE[instruction.kind];
     const invalidMode = item.modes?.find(mode => !applicable.includes(mode));
@@ -179,6 +182,7 @@ function prepareSuite(input) {
     return {
       ...item,
       ...instruction,
+      prompt: item.prompt ?? item.turns[0].prompt,
       fixtures,
       modes,
       repeats: item.repeats ?? suite.repeats,
@@ -204,6 +208,7 @@ function expand(suite, legacy = false) {
             workspace_layout: 'opaque-v1',
             case_id: item.id,
             prompt: item.prompt,
+            ...(item.turns && { turns: item.turns }),
             mode,
             fixtures: executionFixtures,
             instructions,
@@ -238,9 +243,11 @@ function expand(suite, legacy = false) {
             source: item.source,
             destination: item.destination,
             base_prompt: item.prompt,
+            ...(item.turns && { turns: item.turns }),
             prompt: mode === 'explicit' ? explicitPrompt(item.prompt, PLAN_WORKSPACE, item.destination) : item.prompt,
             fixtures: Object.fromEntries(item.fixtures.map(entry => [entry.destination, entry.source])),
             checks: item.checks,
+            inputs: { instructions: fingerprint(instructions), fixtures: fingerprint(executionFixtures) },
             execution_fingerprint: fingerprint({ ...execution, ...persistence }),
             replay_fingerprint: fingerprint({ ...execution, client_version: null }),
             comparison_fingerprint: fingerprint({ ...comparison, ...persistence }),
@@ -351,7 +358,9 @@ function publish(manifest) {
         selected: cell.selected !== false,
         result: current?.result ?? null,
         allowed_tools: cell.allowedTools ?? null,
+        inputs: cell.inputs,
         base_prompt: cell.base_prompt,
+        ...(cell.turns && { turns: cell.turns }),
         prompt: cell.prompt,
         execution_fingerprint: cell.execution_fingerprint,
         replay_fingerprint: cell.replay_fingerprint,
@@ -456,6 +465,64 @@ export function planSuite(suite, options) {
   return publish(manifest);
 }
 
+/**
+ * Preview the record queue without writing results or starting adapters.
+ * @param {SuiteDefinition} suite
+ * @param {{resultRoot:string, filter?:SuiteOptions['filter'], prices?:import('./evidence.mjs').PriceTable}} options
+ */
+export function planIncremental(suite, { resultRoot, filter, prices }) {
+  const resolved = suiteOptionsSchema.parse({ resultRoot, filter });
+  const { validated, selected, skipped } = build(suite, resolved);
+  if (lstatSync(join(resolved.resultRoot, SUITE_WRITER_LOCK), { throwIfNoEntry: false })) throw new Error('suite results already have a writer');
+  const saved = loadManifest(resolved.resultRoot, validated.id);
+  const prior = new Map(saved?.cells.map(cell => [cell.id, cell]));
+  const cells = selected.map(cell => {
+    const old = prior.get(cell.id);
+    restoreAttempts(cell, old);
+    reconcile(cell, saved?.suite_status === 'interrupted', resolved.resultRoot, saved?.run_id ?? 'dry-run', validated.id);
+    const current = cell.attempts.at(-1);
+    const previous = cell.attempts.findLast(attempt => attempt.recording_id);
+    const grade = previous && readBoundGrade(previous.result, previous.recording_id);
+    const refresh = current.status === 'planned';
+    const state = current.status === 'completed' ? 'reusable' : !refresh ? 'blocked' : previous ? 'stale' : 'missing';
+    const changes = [];
+    const before = old?.turns?.map(turn => turn.prompt) ?? [old?.base_prompt];
+    const after = cell.turns?.map(turn => turn.prompt) ?? [cell.base_prompt];
+    const changed_turns = [];
+    if (old) {
+      for (let index = 0; index < Math.max(before.length, after.length); index++) {
+        if (before[index] !== after[index]) changed_turns.push(index + 1);
+      }
+      if (old.prompt !== cell.prompt || !isDeepStrictEqual(old.turns, cell.turns)) changes.push('prompt');
+      if (old.model !== cell.model || old.harness !== cell.harness) changes.push('adapter or model');
+      for (const key of ['instructions', 'fixtures']) {
+        if (old.inputs && old.inputs[key] !== cell.inputs[key]) changes.push(key);
+      }
+    }
+    const reason = state === 'reusable' ? (grade?.grader_revision === cell.grader_fingerprint ? 'inputs match' : 'regrade offline')
+      : state === 'blocked' ? current.status + ' attempt, no automatic retry'
+      : state === 'missing' ? (old ? 'no completed attempt' : 'no recording')
+      : changes.length ? changes.join(', ') + ' changed' : 'execution settings or inputs changed';
+    const cost = previous && old.model === cell.model && old.harness === cell.harness
+      ? readTelemetry(previous.result, { prices }).cost : null;
+    return { id: cell.id, case_id: cell.case_id, configuration_id: cell.configuration_id, harness: cell.harness,
+      model: cell.model, mode: cell.mode, repeat: cell.repeat, prompts: cell.turns?.length ?? 1, state, reason, changed_turns, refresh,
+      historical_cost: cost?.value == null ? null : { value: cost.value, currency: cost.currency },
+      baseline: old ? { status: old.status, error: old.attempts.at(-1)?.error ?? null,
+        recording_id: previous?.recording_id ?? null, evidence: previous && relative(resolved.resultRoot, previous.result),
+        grader_revision: grade?.grader_revision ?? null,
+        checks: grade?.assertions.map(({ id, outcome, diagnostic }) => ({ id, outcome, diagnostic })) ?? [] } : null };
+  });
+  const queue = cells.filter(cell => cell.refresh);
+  const totals = new Map();
+  for (const { historical_cost: cost } of queue) {
+    if (cost) totals.set(cost.currency, (totals.get(cost.currency) ?? 0) + cost.value);
+  }
+  return { suite_id: validated.id, selected: cells.length, maximum: cells.length + skipped,
+    sessions: queue.length, prompts: queue.reduce((sum, cell) => sum + cell.prompts, 0),
+    estimate: { currencies: Object.fromEntries(totals), unknown: queue.filter(cell => !cell.historical_cost).length }, cells };
+}
+
 function restoreAttempts(cell, prior) {
   cell.attempts = (prior?.attempts ?? []).map(attempt => ({
     attempt: attempt.attempt,
@@ -523,7 +590,7 @@ async function runCell(manifest, cell, options) {
     const instructions = cell.mode === 'absent' || cell.kind === 'agent' ? undefined : { source: cell.source, destination: cell.destination };
     const record = await runTrial({
       task: cell.case_id,
-      prompt: cell.base_prompt,
+      ...(cell.turns ? { turns: cell.turns } : { prompt: cell.base_prompt }),
       fixtures: cell.fixtures,
       instructions,
       mode: cell.mode,
@@ -603,6 +670,9 @@ export async function runSuiteWithFinalizer(suite, options, finalize) {
 }
 
 async function runPlannedSuite({ validated, cells, selected, skipped }, resolved) {
+  if (existsSync(join(resolved.resultRoot, 'iteration.json')) && existsSync(join(resolved.resultRoot, 'suite.json'))) {
+    throw new Error('Keep development trials separate. Use a new result directory.');
+  }
   const saved = loadManifest(resolved.resultRoot, validated.id);
   const runId = saved?.run_id ?? newRunId();
   const suiteInterrupted = saved?.suite_status === 'interrupted';
@@ -717,6 +787,9 @@ async function gradePlannedSuite({ validated, selected }, resolved) {
   const grades = [];
   for (const plan of selected) {
     const cell = saved.get(plan.id);
+    // A later filtered recording may have deselected this completed trial.
+    // An explicit replay filter can still name the original evidence.
+    if (cell && resolved.filter && cell.status === 'completed') cell.selected = true;
     if (!cell || !cell.selected) throw new Error(`missing selected recording for ${plan.id}`);
     const useLegacy = cell.replay_fingerprint !== plan.replay_fingerprint;
     if (useLegacy) legacy ??= new Map(expand(validated, true).map(item => [item.id, item]));

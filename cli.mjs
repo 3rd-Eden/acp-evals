@@ -4,10 +4,12 @@ import { countArgument, pricesSchema } from './schema.mjs';
 import { trialFilters } from './selection.mjs';
 import { readFileSync } from 'node:fs';
 import { Argument, Command, CommanderError, InvalidArgumentError, Option } from 'commander';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gradeSuiteResults, planSuite, runSuiteWithFinalizer } from './suite.mjs';
+import { gradeSuiteResults, planIncremental, runSuiteWithFinalizer } from './suite.mjs';
+import { iterateSuite } from './iteration.mjs';
 import { replaySuite } from './replay.mjs';
 import { buildReport, createConsoleReporter, exitStatus, renderTable } from './report.mjs';
 
@@ -78,18 +80,41 @@ function present(report, stream, format, interrupted = false) {
 async function plan(suitePath, options) {
   const filter = trialFilter(options);
   const suite = await loadExport(suitePath, 'suite');
-  const manifest = planSuite(suite, {
-    resultRoot: options.out ?? join(tmpdir(), 'acp-evals-plan'),
-    filter,
+  const preview = planIncremental(suite, {
+    resultRoot: options.baseline ?? options.out ?? join(tmpdir(), 'acp-evals-plan-' + randomUUID()),
+    filter, prices: readPrices(options.prices),
   });
-  const selected = manifest.counts.planned;
-  const maximum = selected + manifest.counts.skipped;
-  process.stdout.write(`suite ${manifest.suite_id}\nselected ${selected}\nmaximum ${maximum}\n`);
-  process.stdout.write('case harness model mode repeat\n');
-  for (const cell of manifest.cells) {
-    process.stdout.write(`${cell.case_id} ${cell.harness} ${cell.model} ${cell.mode} ${cell.repeat}\n`);
+  if (options.format === 'json') console.log(JSON.stringify(preview));
+  else {
+    console.log('suite', preview.suite_id);
+    console.log('selected', preview.selected);
+    console.log('maximum', preview.maximum);
+    console.log('case harness model mode repeat state reason');
+    for (const cell of preview.cells) {
+      console.log(cell.case_id, cell.harness, cell.model, cell.mode, cell.repeat, cell.state, cell.reason);
+    }
+    console.log('If recorded', preview.sessions, 'sessions', preview.prompts, 'prompts');
+    console.log('Historical cost estimate', JSON.stringify(preview.estimate));
   }
   return 0;
+}
+
+async function iterate(suitePath, options) {
+  const suite = await loadExport(suitePath, 'suite');
+  const controller = new AbortController();
+  const interrupt = () => controller.abort();
+  process.once('SIGINT', interrupt);
+  try {
+    const result = await iterateSuite(suite, { baseline: options.baseline, filter: trialFilter(options),
+      prices: readPrices(options.prices), resultRoot: options.out, record: options.record, signal: controller.signal });
+    console.log(JSON.stringify(result, null, options.format === 'json' ? 0 : 2));
+    if (controller.signal.aborted) return 130;
+    if (!result.current) return 0;
+    if (result.current.status !== 'completed' || result.current.setup_errors) return 2;
+    return result.current.passed ? 0 : 1;
+  } finally {
+    process.off('SIGINT', interrupt);
+  }
 }
 
 async function run(suitePath, options) {
@@ -149,8 +174,18 @@ and 130 after SIGINT.`)
   const suiteModule = () => new Argument('<suite>', 'Local suite module').argParser(pathValue);
   addFilters(program.command('plan').addArgument(suiteModule()).description('Print the selected trial matrix'))
     .option('--out <dir>', 'Result directory used to plan trial paths', pathValue)
+    .addOption(new Option('--baseline <dir>', 'Compare with saved results').argParser(pathValue).conflicts('out'))
+    .option('--prices <file>', 'Model token prices', pathValue)
+    .addOption(new Option('--format <format>').choices(['json', 'text']).default('text'))
     .action(action(plan));
-  addFilters(program.command('record').addArgument(suiteModule()).alias('run').description('Run the configured agent and record each trial before grading'))
+  addFilters(program.command('iterate').addArgument(suiteModule()).description('Preview or replay one development trial offline'))
+    .requiredOption('--baseline <dir>', 'Saved suite directory', pathValue)
+    .option('--record', 'Record one new development trial')
+    .option('--out <dir>', 'New directory for --record', pathValue)
+    .option('--prices <file>', 'Model token prices', pathValue)
+    .addOption(new Option('--format <format>').choices(['json', 'text']).default('text'))
+    .action(action(iterate));
+  addFilters(program.command('record').addArgument(suiteModule()).description('Run the configured agent and record each trial before grading'))
     .requiredOption('--out <dir>', 'Result directory', pathValue)
     .option('--concurrency <n>', 'Maximum simultaneous trials', positive)
     .option('--reporter <module>', 'Custom reporter module', pathValue)

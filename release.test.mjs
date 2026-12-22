@@ -21,6 +21,9 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     assert.equal(archive.filename, `acp-evals-${version}.tgz`);
     const names = archive.files.map(file => file.path ?? file.name);
     assert.ok(names.includes('package/cli.mjs') || names.includes('cli.mjs'));
+    for (const file of ['skills/acp-evals/SKILL.md', 'iteration.mjs', 'session/conversation.mjs']) {
+      assert.ok(names.some(name => name.endsWith(file)), 'Missing ' + file);
+    }
     for (const file of ['adapter-env.cjs', 'app-server.mjs', 'app-server.cmd']) {
       assert.ok(names.some(name => name.endsWith('codex/' + file)), `missing Codex helper: ${file}`);
     }
@@ -33,7 +36,11 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     // Resolve the test agent's SDK from this checkout, regardless of the consumer's install layout.
     writeFileSync(peer, `import ${JSON.stringify(import.meta.resolve('./test-support/local-agent.mjs'))};\n`);
     writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'spaced-consumer', private: true }));
-    const installed = spawnSync('npm', ['install', '--silent', tarball], {
+    // Offline installs can use cached tarballs without registry metadata.
+    if (env.npm_config_offline === 'true') {
+      writeFileSync(join(project, 'package-lock.json'), readFileSync(join(checkout, 'package-lock.json')));
+    }
+    const installed = spawnSync('npm', ['install', '--no-audit', '--no-fund', tarball], {
       cwd: project, encoding: 'utf8', env, timeout: 120_000,
     });
     assert.equal(installed.status, 0, installed.stderr);
@@ -103,7 +110,7 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     });
     assert.equal(help.status, 0, help.stderr);
     assert.equal(help.stderr, '');
-    assert.match(help.stdout, /record\|run \[options\] <suite>/);
+    assert.match(help.stdout, /record \[options\] <suite>/);
     assert.match(help.stdout, /replay \[options\] <suite>/);
 
     const bundled = join(project, 'bundled.mjs');
@@ -113,10 +120,12 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
     });
     assert.equal(bundledPlan.status, 0, bundledPlan.stderr);
     assert.deepEqual(bundledPlan.stdout.trimEnd().split('\n'), [
-      'suite instructions', 'selected 6', 'maximum 6', 'case harness model mode repeat',
-      'summarize local fixture absent 1', 'summarize local fixture explicit 1', 'summarize local fixture discovery 1',
-      'headers local fixture discovery 1',
-      'receipt local fixture absent 1', 'receipt local fixture present 1',
+      'suite instructions', 'selected 6', 'maximum 6', 'case harness model mode repeat state reason',
+      'summarize local fixture absent 1 missing no recording', 'summarize local fixture explicit 1 missing no recording', 'summarize local fixture discovery 1 missing no recording',
+      'headers local fixture discovery 1 missing no recording',
+      'receipt local fixture absent 1 missing no recording', 'receipt local fixture present 1 missing no recording',
+      'If recorded 6 sessions 6 prompts',
+      'Historical cost estimate {"currencies":{},"unknown":6}',
     ]);
 
     const agent = [process.execPath, peer, '--order'].map(JSON.stringify).join(' ');
@@ -135,7 +144,7 @@ test('a packed install runs overlapping trials from a path with spaces', { timeo
       };
     `);
     const out = join(project, 'eval results');
-    const run = spawnSync(bin, ['run', join(project, 'suite.mjs'), '--out', out, '--concurrency', '2'], {
+    const run = spawnSync(bin, ['record', join(project, 'suite.mjs'), '--out', out, '--concurrency', '2'], {
       cwd: project, encoding: 'utf8', env, timeout: 30_000,
     });
     assert.equal(run.status, 0, run.stderr);

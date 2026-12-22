@@ -94,6 +94,6 @@ const peer = agent({ name: 'acp-evals-fixture' })
       writeFileSync(join(workspace, 'release.txt'), existsSync(join(workspace, 'AGENTS.md')) ? 'api\nweb\n' : 'api, web, api');
     }
     for (const update of updates) await client.notify('session/update', { sessionId: params.sessionId, update });
-    return { stopReason: scenario?.stopReason ?? 'end_turn' };
+    return { stopReason: scenario?.stopReason ?? 'end_turn', ...(scenario?.usage && { _meta: { usage: scenario.usage } }) };
   });
 await peer.connect(stream).closed;

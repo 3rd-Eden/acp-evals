@@ -46,8 +46,7 @@ function completeTranscript(result) {
   return loaded;
 }
 
-function turnEvidence(transcript) {
-  const turn = transcript?.turns.at(-1);
+function turnEvidence(transcript, turn = transcript?.turns.at(-1)) {
   // Protocol fragments without a session have no turn scope.
   if (!turn?.sessionId) return transcript ?? { events: [], calls: [], usage: [] };
   const end = turn.exchange?.responseLine ?? Infinity;
@@ -59,6 +58,16 @@ function turnEvidence(transcript) {
     calls = callsFromEvents(transcript.events.filter(event => event.line <= end)).filter(call => starts.has(call.line));
   }
   return { events, calls, usage: turn.usage };
+}
+
+export function conversationEvidence(transcript) {
+  return transcript.turns.map(turn => {
+    const { events, calls } = turnEvidence(transcript, turn);
+    const updates = events.filter(({ value }) => value.method === 'session/update').map(({ value }) => value.params.update);
+    const reply = updates.filter(update => update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
+      .map(update => update.content.text).join('');
+    return { prompt: turn.exchange.request.params.prompt[0].text, reply, updates, calls, stopReason: turn.exchange.result.stopReason };
+  });
 }
 
 /** Read the updates for the prompted session and turn, in transcript order. */
@@ -98,7 +107,7 @@ export function skillActivation(result, options) {
   if (run?.workspace_path) targets.add(resolve(run.workspace_path, skill));
   if (statSync(workspace, { throwIfNoEntry: false })) targets.add(resolve(realpathSync(workspace), skill));
   const loaded = loadTranscript(join(result, 'events.jsonl'));
-  const { calls } = turnEvidence(loaded);
+  const calls = run?.followups && loaded ? loaded.turns.flatMap(turn => turnEvidence(loaded, turn).calls) : turnEvidence(loaded).calls;
   let unresolved = false;
   for (const call of calls) {
     const read = call.kind === 'read' || (!call.kind && call.title?.toLowerCase() === 'read');
@@ -111,7 +120,8 @@ export function skillActivation(result, options) {
     }
   }
   if (options.completeReadCoverage === true && loaded && !loaded.truncated && !unresolved
-    && loaded.turns.at(-1)?.stopReason === 'end_turn') {
+    && (run?.followups ? loaded.turns.length === run.followups.length + 1 && loaded.turns.every(turn => turn.stopReason === 'end_turn')
+      : loaded.turns.at(-1)?.stopReason === 'end_turn')) {
     return { status: 'ruled_out', event: null };
   }
   return { status: 'unknown', event: null };
@@ -305,9 +315,28 @@ export function readTelemetry(result, options = {}) {
 
 /** @returns {Telemetry} */
 function turnTelemetry(run, transcript, prices) {
-  const { events, calls, usage } = turnEvidence(transcript);
-  const updates = usageUpdates(events, usage);
+  const parts = run.followups && transcript?.turns.length
+    ? transcript.turns.map(turn => turnEvidence(transcript, turn)) : [turnEvidence(transcript)];
+  const events = parts.flatMap(part => part.events);
+  const calls = parts.flatMap(part => part.calls);
+  const batches = parts.map(part => usageUpdates(part.events, part.usage));
+  const updates = batches.flat();
   const fields = numericField(updates);
+  if (parts.length > 1) {
+    // A prompt response reports one turn. Session snapshots already include earlier turns.
+    const responseCounts = batches.map(batch => numericField(batch.filter(update => update[USAGE_SOURCE]?.startsWith('result.'))));
+    for (const field of TOKEN_FIELDS) {
+      const counts = responseCounts.map(count => count[field].value);
+      if (counts.some(value => value != null)) {
+        const sources = new Set(responseCounts.map(count => count[field].source));
+        const source = sources.size === 1 ? responseCounts[0][field].source : 'session/prompt.result';
+        const total = counts.reduce((sum, value) => sum + value, 0);
+        fields[field] = counts.every(value => value != null) && Number.isSafeInteger(total)
+          ? { value: total, aggregate: 'sum', source }
+          : { value: null, aggregate: null, source };
+      }
+    }
+  }
   const context = contextSnapshot(updates);
   const duration = Number.isFinite(run.elapsed_seconds) ? run.elapsed_seconds : null;
   const prompts = transcript ? events.filter(event => event.value?.method === 'session/prompt' && Object.hasOwn(event.value, 'id')).length : null;
