@@ -1,6 +1,7 @@
 import { assertDeclaredInput, assertDisjointTargets, copyInstructions, explicitPrompt, treeEntries, workspacePath } from './workspace.mjs';
 import { checksSchema, trialSchema } from './schema.mjs';
 import { readGrade, validateGrade, writeJsonFile } from './results.mjs';
+import { conversationEvidence } from './evidence.mjs';
 import { graderRevision } from './suite.mjs';
 import { COMPLETE_STOPS, readVerifiedRecording, restoreEmptyDirectories, sealRecording } from './recording.mjs';
 import { withSessionEnv, sessionStrategy } from './session/persistence.mjs';
@@ -29,7 +30,8 @@ const TERM_GRACE_MS = 400;
  *
  * @typedef {object} TrialOptions
  * @property {string} task Trial identity.
- * @property {string} prompt User prompt.
+ * @property {string} [prompt] User prompt.
+ * @property {Array<{prompt:string}>} [turns] Ordered conversation prompts.
  * @property {string} result Path to a new result directory.
  * @property {string} model Requested model identifier.
  * @property {string} harness ACP harness identifier.
@@ -51,6 +53,7 @@ const TERM_GRACE_MS = 400;
  * @property {string} workspace_path Live workspace path used for ACP, before archival.
  * @property {RecordingContext | null} recording_context
  * @property {string} task
+ * @property {string[]} [followups]
  * @property {TrialMode} mode
  * @property {string} model_requested
  * @property {string | null} model_confirmed
@@ -81,6 +84,7 @@ const TERM_GRACE_MS = 400;
  * @property {string} workspace Disposable workspace created for this check.
  * @property {string} saved Path of the original evidence workspace.
  * @property {string} result Path of the result directory.
+ * @property {ReturnType<typeof conversationEvidence>} turns Ordered responses.
  * @property {TrialRecord} run Verified run metadata.
  *
  * @typedef {import('melusine').ScorerReturn} CheckReturn
@@ -133,7 +137,8 @@ function prepareTrial(config, liveWorkspace) {
   }
   assertDisjointTargets([...staged.map(item => item.path), ...(instruction ? [instruction.path] : [])]);
 
-  let prompt = config.prompt;
+  if (config.turns && config.acpx) throw new Error('Custom acpx executables do not support conversations');
+  let prompt = config.prompt ?? config.turns[0].prompt;
   if (instruction && config.mode !== 'absent') {
     assertDeclaredInput(instruction.source);
     const directory = statSync(instruction.source).isDirectory();
@@ -168,9 +173,14 @@ function prepareTrial(config, liveWorkspace) {
   else args.push(config.harness);
   args.push('exec', prompt);
   const command = config.acpx ?? process.execPath;
-  if (!config.acpx) args.unshift(fileURLToPath(import.meta.resolve('acpx')));
+  const followups = config.turns?.slice(1).map(turn => turn.prompt);
+  if (followups) {
+    const { harness, agentCommand, model, allowedTools } = config;
+    args.splice(0, args.length, fileURLToPath(new URL('./session/conversation.mjs', import.meta.url)),
+      JSON.stringify({ harness, agentCommand, model, allowedTools, prompts: [prompt, ...followups] }));
+  } else if (!config.acpx) args.unshift(fileURLToPath(import.meta.resolve('acpx')));
   return {
-    ...config,
+    ...config, followups,
     workspace: liveWorkspace,
     evidenceRoot: realpathSync(config.evidenceRoot ?? config.result),
     prompt,
@@ -277,6 +287,7 @@ function buildRecord({ prepared, startedAt, startedHr, facts, transport, spawnEr
     workspace_path: prepared.workspace,
     recording_context: prepared.recordingContext ?? null,
     task: prepared.task,
+    ...(prepared.followups && { followups: prepared.followups }),
     mode: prepared.mode,
     model_requested: prepared.model,
     model_confirmed: facts.model_confirmed,
@@ -469,7 +480,7 @@ async function invokeAssertion(check, ctx, emptyDirectories) {
  */
 export async function gradeTrial(result, checks, options = {}) {
   result = resolve(result);
-  const { recordingId, emptyDirectories, run } = readVerifiedRecording(result, options.recordingContext);
+  const { recordingId, emptyDirectories, run, transcript } = readVerifiedRecording(result, options.recordingContext);
   checksSchema.parse(checks);
   const workspace = join(result, 'workspace');
   const revision = graderRevision(checks, options.revision);
@@ -477,7 +488,7 @@ export async function gradeTrial(result, checks, options = {}) {
   const assertions = [];
   for (const [name, check] of Object.entries(checks)) {
     // runScorer returns thrown check errors and rejects malformed check results.
-    const score = await runScorer(() => invokeAssertion(check, { workspace, result, run }, emptyDirectories))
+    const score = await runScorer(() => invokeAssertion(check, { workspace, result, run, turns: conversationEvidence(transcript) }, emptyDirectories))
       .catch((/** @type {unknown} */ error) => ({
         outcome: /** @type {const} */ ('invalid_result'),
         diagnostic: error instanceof Error ? error.message : String(error),
@@ -528,7 +539,8 @@ export function inspectGrade(result, checks, options = {}) {
   return { ...grade, stale };
 }
 
-export { graderRevision, planSuite, runSuite } from './suite.mjs';
+export { iterateSuite } from './iteration.mjs';
+export { graderRevision, planIncremental, planSuite, runSuite } from './suite.mjs';
 export { readToolCalls, skillActivation, readTelemetry, compareArms } from './evidence.mjs';
 export { buildReport, createConsoleReporter, renderTable, exitStatus } from './report.mjs';
 export { replaySuite } from './replay.mjs';

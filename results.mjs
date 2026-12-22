@@ -58,6 +58,7 @@ export function verifyAttempt(manifest, cell, attempt, current = true) {
     const { run, prompt } = verified;
     if (run.task !== cell.case_id || run.harness !== cell.harness || run.mode !== cell.mode
       || run.model_requested !== cell.model || prompt !== cell.prompt
+      || !isDeepStrictEqual(run.followups, cell.turns?.slice(1).map(turn => turn.prompt))
       || !isDeepStrictEqual(run.allowed_tools, cell.allowed_tools ?? cell.allowedTools ?? null)) {
       throw new Error(`recording identity mismatch for ${cell.id}`);
     }
@@ -142,7 +143,8 @@ export function readSuiteResults(directory, onVerified) {
     cells.add(id);
     const key = `${cell.case_id}__${cell.configuration_id}__r${cell.repeat}`;
     const peer = groups.get(key);
-    if (peer && (peer.harness !== cell.harness || peer.model !== cell.model || peer.base_prompt !== cell.base_prompt)) {
+    if (peer && (peer.harness !== cell.harness || peer.model !== cell.model || peer.base_prompt !== cell.base_prompt
+      || !isDeepStrictEqual(peer.turns, cell.turns))) {
       throw new Error(`inconsistent suite trial group for ${id}`);
     }
     groups.set(key, cell);

@@ -79,6 +79,100 @@ function run(bin, args, { env = { ...process.env, ...peerDefaults }, timeout = 3
   return spawnSync(bin, args, { encoding: 'utf8', env, timeout });
 }
 
+test('reports itemize failed attempts and the passing attempt', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-evals-retry-cost-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const resultRoot = join(root, 'results');
+  const scenario = join(root, 'scenario.json');
+  const suite = {
+    id: 'retry-cost',
+    configurations: [{ ...localConfiguration, agentCommand: localAgent + ' ' + JSON.stringify('--scenario=' + scenario) }],
+    cases: [{ id: 'answer', modes: ['absent'], prompt: 'Answer the question.',
+      checks: { answer: ({ workspace }) => readFileSync(join(workspace, 'answer.txt'), 'utf8') === '42' } }],
+  };
+  function record(amounts, answer, stopReason) {
+    const updates = amounts.map(amount => ({ sessionUpdate: 'usage_update', used: 10, cost: { amount, currency: 'USD' } }));
+    writeFileSync(scenario, JSON.stringify({ updates, stopReason, files: { 'answer.txt': answer } }));
+    return runSuite(suite, { resultRoot });
+  }
+
+  const first = await record([1, 2], '41', 'cancelled');
+  assert.equal(first.cells[0].status, 'failed');
+  assert.equal(buildReport(resultRoot).rows[0].effort.cost.value, 2);
+  suite.cases[0].prompt = 'Try to answer the question again.';
+  await record([3], '41');
+  suite.cases[0].prompt = 'Check the answer before you submit it.';
+  await record([4], '42');
+
+  const report = (...args) => run(process.execPath, [join(checkout, 'cli.mjs'), 'report', resultRoot, ...args]);
+  const result = report('--format', 'json');
+  assert.equal(result.status, 0, result.stderr);
+  const { rows: [row], total_cost } = JSON.parse(result.stdout);
+  assert.equal(row.effort.cost.value, 4);
+  assert.deepEqual(row.attempts.map(({ attempt, status, grade_passed, cost }) => [attempt, status, grade_passed, cost?.value]), [
+    [1, 'failed', null, 2],
+    [2, 'completed', false, 3],
+    [3, 'completed', true, 4],
+  ]);
+  assert.deepEqual(row.effort.total_cost, {
+    value: 9, currency: 'USD', unit: 'USD', entries: [{ value: 9, currency: 'USD' }], attempts_without_cost: 0,
+  });
+  assert.deepEqual(total_cost, row.effort.total_cost);
+  const table = report();
+  assert.equal(table.status, 0, table.stderr);
+  assert.match(table.stdout, /Total cost for selected trials \(9 USD\)/);
+  assert.deepEqual(tableColumns(table.stdout, 'total cost'), [['9 USD']]);
+
+  writeFileSync(join(resultRoot, row.attempts[1].evidence, 'grade.json'), '{}\n');
+  const rebuilt = buildReport(resultRoot);
+  assert.equal(rebuilt.rows[0].attempts[1].grade_passed, null);
+  assert.equal(rebuilt.total_cost.value, 9);
+});
+
+test('report cost totals preserve currencies, unknown costs, and the active selection', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'acp-evals-cost-coverage-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const resultRoot = join(root, 'results');
+  const usage = (amount, currency) => ({ sessionUpdate: 'usage_update', used: 10, cost: { amount, currency } });
+  const scenarios = {
+    free: [usage(0, 'USD')],
+    mixed: [usage(2, 'USD'), usage(3, 'EUR')],
+    unmetered: [{ sessionUpdate: 'usage_update', used: 10, inputTokens: 2, outputTokens: 1, cachedTokens: 0 }],
+  };
+  const configurations = Object.entries(scenarios).map(([id, updates]) => {
+    const path = join(root, `${id}.json`);
+    writeFileSync(path, JSON.stringify({ updates }));
+    return { ...localConfiguration, id, agentCommand: localAgent + ' ' + JSON.stringify('--scenario=' + path) };
+  });
+  const suite = {
+    id: 'cost-coverage',
+    configurations: [...configurations, { ...localConfiguration, id: 'planned' }],
+    cases: [{ id: 'answer', modes: ['absent'], prompt: 'Answer the question.', checks: { answer: () => true } }],
+  };
+  await runSuite(suite, { resultRoot, filter: { configurations: Object.keys(scenarios) }, concurrency: 3 });
+
+  const report = buildReport(resultRoot);
+  assert.deepEqual(report.total_cost, {
+    value: null, currency: null, unit: null, entries: [{ value: 2, currency: 'USD' }, { value: 3, currency: 'EUR' }],
+    attempts_without_cost: 1,
+  });
+  assert.deepEqual(report.rows.find(row => row.configuration_id === 'planned').effort.total_cost.entries, []);
+  assert.match(renderTable(report), /Total cost for selected trials \(2 USD, 3 EUR, unknown for 1 attempt\)/);
+
+  const partial = buildReport(resultRoot, { filter: { configurations: ['free', 'unmetered'] } });
+  assert.deepEqual(partial.total_cost, {
+    value: null, currency: null, unit: null, entries: [{ value: 0, currency: 'USD' }], attempts_without_cost: 1,
+  });
+  const free = buildReport(resultRoot, { filter: { configurations: ['free'] } });
+  assert.equal(free.total_cost.value, 0);
+
+  const prices = { source: 'framework test', date: '2026-12-01', currency: 'USD', per: 1,
+    models: { fixture: { input: 1, output: 2, cached: 0 } } };
+  const estimated = buildReport(resultRoot, { filter: { configurations: ['free', 'unmetered'] }, prices });
+  assert.equal(estimated.total_cost.value, 4);
+  assert.equal(estimated.rows.find(row => row.configuration_id === 'unmetered').attempts[0].cost.provenance.kind, 'estimate');
+});
+
 test('quality counts repeats once per trial and links each failure to its evidence', async t => {
   const resultRoot = mkdtempSync(join(tmpdir(), 'acp-evals-quality-'));
   t.after(() => rmSync(resultRoot, { recursive: true, force: true }));
@@ -277,7 +371,7 @@ test('console progress, exit precedence, and the example report stay explicit', 
 test('CLI uses command-specific options, typed values, and repeatable filters', () => {
   const cli = (...args) => run(process.execPath, [join(checkout, 'cli.mjs'), ...args]);
   const suite = join(suites, 'finish-order.mjs');
-  const help = cli('run', suite, '--help');
+  const help = cli('record', suite, '--help');
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /--out <dir>/);
   assert.doesNotMatch(help.stdout, /--format/);
@@ -297,12 +391,12 @@ test('CLI uses command-specific options, typed values, and repeatable filters', 
     [['plan', suite, 'extra'], /too many arguments/],
     [['plan', suite, '--repeat', '0'], /Expected a positive integer/],
     [['plan', suite, '--out='], /Expected a non-empty path/],
-    [['plan', suite, '--format', 'json'], /unknown option '--format'/],
-    [['run', suite], /required option '--out <dir>' not specified/],
-    [['run', suite, '--out'], /option '--out <dir>' argument missing/],
-    [['run', suite, '--out='], /Expected a non-empty path/],
-    [['run', suite, '--out', 'unused', '--concurrency', '1.5'], /Expected a positive integer/],
-    [['run', 'missing-suite.mjs', '--out', 'unused', '--reporter='], /Expected a non-empty path/],
+    [['plan', suite, '--format', 'bad'], /Allowed choices are json, text/],
+    [['record', suite], /required option '--out <dir>' not specified/],
+    [['record', suite, '--out'], /option '--out <dir>' argument missing/],
+    [['record', suite, '--out='], /Expected a non-empty path/],
+    [['record', suite, '--out', 'unused', '--concurrency', '1.5'], /Expected a positive integer/],
+    [['record', 'missing-suite.mjs', '--out', 'unused', '--reporter='], /Expected a non-empty path/],
     [['grade', suite], /required option '--results <dir>' not specified/],
     [['report', ''], /Expected a non-empty path/],
     [['report', 'results', '--prices='], /Expected a non-empty path/],
@@ -362,7 +456,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.doesNotMatch(filtered.stdout, /fast local/);
 
   const out = join(work, 'baseline');
-  const live = run(bin, ['run', baseline, '--out', out, '--concurrency', '2']);
+  const live = run(bin, ['record', baseline, '--out', out, '--concurrency', '2']);
   assert.equal(live.status, 0, live.stderr);
   assert.equal(live.stdout, '');
   assert.match(live.stderr, /diagnostic:/);
@@ -414,7 +508,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(existsSync(log), false);
 
   const orderOut = join(work, 'order');
-  const ordered = run(bin, ['run', order, '--out', orderOut, '--concurrency', '2'], { env: { ...process.env, ...peerDefaults, CI: 'true' } });
+  const ordered = run(bin, ['record', order, '--out', orderOut, '--concurrency', '2'], { env: { ...process.env, ...peerDefaults, CI: 'true' } });
   assert.equal(ordered.status, 0, ordered.stderr);
   assert.equal(ordered.stdout, '');
   const events = ordered.stderr.split('\n');
@@ -427,14 +521,14 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.deepEqual(orderReport.rows.map(row => row.case_id), ['slow', 'fast']);
 
   const strictOut = join(work, 'strict');
-  const strictRun = run(bin, ['run', strict, '--out', strictOut, '--concurrency', '2']);
+  const strictRun = run(bin, ['record', strict, '--out', strictOut, '--concurrency', '2']);
   assert.equal(strictRun.status, 1, strictRun.stderr);
   const strictReport = JSON.parse(readFileSync(join(strictOut, 'report.json'), 'utf8'));
   assert.equal(strictReport.gates.met, false);
   assert.equal(strictReport.gates.results.some(item => item.reason === 'assertion_failed' && item.mode === 'absent'), true);
 
   const usageOut = join(work, 'usage');
-  const usageRun = run(bin, ['run', usage, '--out', usageOut, '--concurrency', '2']);
+  const usageRun = run(bin, ['record', usage, '--out', usageOut, '--concurrency', '2']);
   assert.equal(usageRun.status, 1, usageRun.stderr);
   assert.deepEqual(tableColumns(usageRun.stderr, 'calls', 'Δ calls'), [['unknown', '—'], ['unknown', '—']]);
   const usageReport = JSON.parse(readFileSync(join(usageOut, 'report.json'), 'utf8'));
@@ -442,7 +536,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(usageReport.gates.results.some(item => item.reason === 'missing_metric'), true);
 
   const invalidLog = join(work, 'invalid-launches.txt');
-  const invalid = run(bin, ['run', order, '--out', join(work, 'invalid'), '--case', 'missing'], {
+  const invalid = run(bin, ['record', order, '--out', join(work, 'invalid'), '--case', 'missing'], {
     env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: invalidLog },
   });
   assert.equal(invalid.status, 2, invalid.stderr);
@@ -455,7 +549,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
 
   const invalidPrices = join(work, 'invalid-prices.json');
   writeFileSync(invalidPrices, '{}\n');
-  const badPrices = run(bin, ['run', order, '--out', join(work, 'bad-prices'), '--prices', invalidPrices], {
+  const badPrices = run(bin, ['record', order, '--out', join(work, 'bad-prices'), '--prices', invalidPrices], {
     env: { ...process.env, ...peerDefaults, ACP_EVAL_LAUNCH_LOG: invalidLog },
   });
   assert.equal(badPrices.status, 2, badPrices.stderr);
@@ -463,7 +557,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(existsSync(invalidLog), false);
 
   const thrownOut = join(work, 'thrown');
-  const thrown = run(bin, ['run', strict, '--out', thrownOut, '--concurrency', '2', '--reporter', throwing]);
+  const thrown = run(bin, ['record', strict, '--out', thrownOut, '--concurrency', '2', '--reporter', throwing]);
   assert.equal(thrown.status, 2, thrown.stderr);
   assert.match(thrown.stderr, /reporter blew up/);
   const thrownReport = JSON.parse(readFileSync(join(thrownOut, 'report.json'), 'utf8'));
@@ -471,7 +565,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
   assert.equal(existsSync(join(thrownOut, thrownReport.rows[0].evidence, 'workspace')), true);
 
   const errorOut = join(work, 'error');
-  const errored = run(bin, ['run', strict, '--out', errorOut], { env: { ...process.env, ...peerDefaults, ACP_EVAL_MODE: 'error' } });
+  const errored = run(bin, ['record', strict, '--out', errorOut], { env: { ...process.env, ...peerDefaults, ACP_EVAL_MODE: 'error' } });
   assert.equal(errored.status, 2, errored.stderr);
   const errorReport = JSON.parse(readFileSync(join(errorOut, 'report.json'), 'utf8'));
   assert.ok(errorReport.counts.execution_errors.value > 0);
@@ -479,7 +573,7 @@ test('the installed CLI plans, runs, grades, and reports', { timeout: 180_000 },
 
   const interruptOut = join(work, 'interrupt');
   const interruptLog = join(work, 'interrupt-launches.txt');
-  const child = spawn(bin, ['run', baseline, '--out', interruptOut, '--concurrency', '1'], {
+  const child = spawn(bin, ['record', baseline, '--out', interruptOut, '--concurrency', '1'], {
     env: { ...process.env, ...peerDefaults,
       ACP_EVAL_MODE: 'delay',
       ACP_EVAL_HOLD: '1',
@@ -574,7 +668,7 @@ test('grade persists selected gates and filtered reports use selected rows for e
       ], configurations: [{ id: 'local', harness: 'local', model: 'fixture', agentCommand: ${JSON.stringify(localAgent)} }],
     };\n`);
   writeSuite({ allowFailure: ['absent'] }, '{ expected: () => true }');
-  const executed = run(process.execPath, [join(checkout, 'cli.mjs'), 'run', suitePath, '--out', resultRoot]);
+  const executed = run(process.execPath, [join(checkout, 'cli.mjs'), 'record', suitePath, '--out', resultRoot]);
   assert.equal(executed.status, 0, executed.stderr);
   const manifest = JSON.parse(readFileSync(join(resultRoot, 'suite.json'), 'utf8'));
   const one = manifest.cells.find(cell => cell.case_id === 'one');
@@ -608,7 +702,7 @@ test('a relocated suite replays offline and refuses swapped recordings', { timeo
   const bin = join(checkout, 'cli.mjs');
   const suitePath = join(suites, 'finish-order.mjs');
   const original = join(root, 'original');
-  const captured = run(process.execPath, [bin, 'run', suitePath, '--out', original, '--concurrency', '2']);
+  const captured = run(process.execPath, [bin, 'record', suitePath, '--out', original, '--concurrency', '2']);
   assert.equal(captured.status, 0, captured.stderr);
   const expected = JSON.parse(readFileSync(join(original, 'report.json'), 'utf8'));
 

@@ -1,0 +1,17 @@
+[
+  {
+    "prompt": "The user corrected a date in the second message of my ACP evaluation. Check what I can reuse from results and estimate the work to refresh it.",
+    "activate": true,
+    "expect": "Plan against results offline. Keep the two messages in one session. Show stale trials and unknown costs. Preserve the baseline."
+  },
+  {
+    "prompt": "I changed only a check in suite.mjs. Does the saved answer pass now?",
+    "activate": true,
+    "expect": "Replay the matching recording with the current check. Do not record or change the source."
+  },
+  {
+    "prompt": "Correct the date in this draft and keep the rest of the text.",
+    "activate": false,
+    "expect": "Edit the draft directly."
+  }
+]

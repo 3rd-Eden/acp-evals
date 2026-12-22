@@ -18,6 +18,8 @@
   "files": [
     "index.mjs",
     "suite.mjs",
+    "iteration.mjs",
+    "skills/acp-evals",
     "evidence.mjs",
     "report.mjs",
     "cli.mjs",
@@ -42,8 +44,8 @@
   },
   "scripts": {
     "test": "node --test test/recorded-behavior.test.mjs",
-    "eval": "node cli.mjs record examples/instructions.eval.mjs",
-    "test:framework": "node --test cli.test.mjs codex-session.test.mjs session-profiles.test.mjs evidence.test.mjs index.test.mjs release.test.mjs suite.test.mjs test/examples.test.mjs test/format.test.mjs",
+    "eval": "node cli.mjs plan examples/instructions.eval.mjs",
+    "test:framework": "node --test iteration.test.mjs cli.test.mjs codex-session.test.mjs session-profiles.test.mjs evidence.test.mjs index.test.mjs release.test.mjs suite.test.mjs test/examples.test.mjs test/format.test.mjs",
     "check:types": "tsc -p tsconfig.json"
   },
   "description": "Test coding agents with and without skills or AGENTS.md over the Agent Client Protocol (ACP). Replay recorded runs offline in CI.",

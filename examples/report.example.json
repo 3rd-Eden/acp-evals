@@ -13,6 +13,10 @@
     "cancellations": { "value": 0, "denominator": 2 },
     "skipped": { "value": 0, "denominator": 2 }
   },
+  "total_cost": {
+    "value": null, "currency": null, "unit": null,
+    "entries": [{ "value": 2, "currency": "USD" }], "attempts_without_cost": 1
+  },
   "quality": [
     {
       "case_id": "measured", "configuration_id": "local", "harness": "local", "model": "fixture",
@@ -47,8 +51,21 @@
       "grader_setup_errors": 0,
       "execution_error": null,
       "diagnostics": [],
-      "evidence": "run-example/measured__local__absent__r1/attempt-1",
-      "attempts": [{ "attempt": 1, "status": "completed", "evidence": "run-example/measured__local__absent__r1/attempt-1", "peak_context_used": 0 }],
+      "evidence": "run-example/measured__local__absent__r1/attempt-2",
+      "attempts": [
+        {
+          "attempt": 1, "status": "failed", "evidence": "run-example/measured__local__absent__r1/attempt-1",
+          "grade_passed": null, "peak_context_used": null,
+          "cost": { "value": 2, "currency": "USD", "unit": "USD", "entries": null,
+            "provenance": { "kind": "reported", "source": "usage_update.cost", "currency": "USD", "aggregate": "final" } }
+        },
+        {
+          "attempt": 2, "status": "completed", "evidence": "run-example/measured__local__absent__r1/attempt-2",
+          "grade_passed": true, "peak_context_used": 0,
+          "cost": { "value": 0, "currency": "USD", "unit": "USD", "entries": null,
+            "provenance": { "kind": "reported", "source": "usage_update.cost", "currency": "USD", "aggregate": "final" } }
+        }
+      ],
       "effort": {
         "duration": { "value": 1.5, "unit": "s" },
         "tool_calls": { "value": 0, "unit": "count" },
@@ -58,6 +75,8 @@
         "cached_tokens": { "value": 0, "unit": "tokens" },
         "peak_context_used": { "value": 0, "unit": "tokens" },
         "cost": { "value": 0, "currency": "USD", "unit": "USD" },
+        "total_cost": { "value": 2, "currency": "USD", "unit": "USD",
+          "entries": [{ "value": 2, "currency": "USD" }], "attempts_without_cost": 0 },
         "comparable": false,
         "tool_call_delta": null,
         "cost_delta": null,
@@ -84,7 +103,14 @@
       "execution_error": null,
       "diagnostics": ["Output did not match the expected text"],
       "evidence": "run-example/unmetered__local__absent__r1/attempt-1",
-      "attempts": [{ "attempt": 1, "status": "completed", "evidence": "run-example/unmetered__local__absent__r1/attempt-1", "peak_context_used": null }],
+      "attempts": [
+        {
+          "attempt": 1, "status": "completed", "evidence": "run-example/unmetered__local__absent__r1/attempt-1",
+          "grade_passed": false, "peak_context_used": null,
+          "cost": { "value": null, "currency": null, "unit": null, "entries": null,
+            "provenance": { "kind": "unavailable", "source": "usage_update.cost", "field": "amount" } }
+        }
+      ],
       "effort": {
         "duration": { "value": null, "unit": "s" },
         "tool_calls": { "value": null, "unit": "count" },
@@ -94,6 +120,7 @@
         "cached_tokens": { "value": null, "unit": "tokens" },
         "peak_context_used": { "value": null, "unit": "tokens" },
         "cost": { "value": null, "currency": null, "unit": null },
+        "total_cost": { "value": null, "currency": null, "unit": null, "entries": [], "attempts_without_cost": 1 },
         "comparable": false,
         "tool_call_delta": null,
         "cost_delta": null,

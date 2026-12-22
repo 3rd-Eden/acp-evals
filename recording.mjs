@@ -113,10 +113,10 @@ export function restoreEmptyDirectories(copy, emptyDirectories) {
   }
 }
 
-function exchange(transcript, method, after = 0) {
+function exchange(transcript, method, after = 0, index = 0, count = 1) {
   const requests = transcript.exchanges.filter(item => item.method === method);
-  requireRecording(requests.length === 1 && validId(requests[0].id), 'expected one ' + method + ' request');
-  const [item] = requests;
+  requireRecording(requests.length === count && validId(requests[index].id), (count === 1 ? 'expected one ' : 'expected ' + count + ' ') + method + ' request');
+  const item = requests[index];
   requireRecording(item.requestLine > after, 'out-of-order ' + method + ' request');
   requireRecording(item.status === 'completed' && item.result, 'missing successful ' + method + ' response');
   return item;
@@ -157,22 +157,31 @@ function validateTranscript(transcript, text, run) {
   if (run.workspace_path != null) {
     requireRecording(session.request.params?.cwd === run.workspace_path, 'session cwd differs from the trial workspace');
   }
-  const prompt = exchange(transcript, 'session/prompt', session.responseLine);
-  const payload = prompt.request.params;
-  requireRecording(payload?.sessionId === sessionId, 'prompt targets a different ACP session');
-  requireRecording(Array.isArray(payload.prompt) && payload.prompt.length === 1
-    && payload.prompt[0]?.type === 'text' && payload.prompt[0].text === text, 'ACP prompt differs from prompt.txt');
-  requireRecording(COMPLETE_STOPS.has(prompt.result.stopReason) && prompt.result.stopReason === run.stop_reason,
-    'invalid ACP prompt stop reason');
-  for (const item of transcript.exchanges) {
-    if (item.sessionId !== sessionId || !['session/set_model', 'session/set_config_option'].includes(item.method)
-        || item.requestLine <= session.responseLine || item.requestLine >= prompt.requestLine) continue;
-    requireRecording(item.responseLine && item.responseLine < prompt.requestLine, 'model selection did not complete before prompting');
+  if (run.followups !== undefined) {
+    requireRecording(Array.isArray(run.followups) && run.followups.length && run.followups.every(nonempty), 'invalid conversation prompts');
   }
-  const model = transcript.turns[0].model;
-  requireRecording(model == null || model === run.model_requested, 'confirmed model differs from requested model');
-  requireRecording(model === run.model_confirmed, 'ACP model differs from run.json');
-  requireRecording(observedAgent(transcript, prompt, sessionId), 'no agent activity during ACP prompt');
+  const prompts = [text, ...(run.followups ?? [])];
+  let after = session.responseLine;
+  if (run.followups) requireRecording(!transcript.exchanges.some(item => ['session/load', 'session/resume'].includes(item.method)), 'conversation session changed');
+  for (const [index, expected] of prompts.entries()) {
+    const prompt = exchange(transcript, 'session/prompt', after, index, prompts.length);
+    const payload = prompt.request.params;
+    requireRecording(payload?.sessionId === sessionId, 'prompt targets a different ACP session');
+    requireRecording(Array.isArray(payload.prompt) && payload.prompt.length === 1
+      && payload.prompt[0]?.type === 'text' && payload.prompt[0].text === expected, index ? 'ACP follow-up differs from run.json' : 'ACP prompt differs from prompt.txt');
+    requireRecording(COMPLETE_STOPS.has(prompt.result.stopReason) && (index < prompts.length - 1 || prompt.result.stopReason === run.stop_reason),
+      'invalid ACP prompt stop reason');
+    for (const item of transcript.exchanges) {
+      if (item.sessionId !== sessionId || !['session/set_model', 'session/set_config_option'].includes(item.method)
+          || item.requestLine <= after || item.requestLine >= prompt.requestLine) continue;
+      requireRecording(index === 0 && item.responseLine && item.responseLine < prompt.requestLine, 'model selection did not complete before prompting');
+    }
+    const model = transcript.turns[index].model;
+    requireRecording(model == null || model === run.model_requested, 'confirmed model differs from requested model');
+    requireRecording(model === run.model_confirmed, 'ACP model differs from run.json');
+    requireRecording(observedAgent(transcript, prompt, sessionId), 'no agent activity during ACP prompt');
+    after = prompt.responseLine;
+  }
   return sessionId;
 }
 

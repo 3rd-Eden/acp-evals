@@ -32,6 +32,10 @@ const instructions = z.strictObject({
   destination: nonBlank,
   kind: z.enum(['agents-md', 'skill']).nullish(),
 });
+const turns = z.array(z.strictObject({ prompt: nonBlank })).min(2);
+const oneInput = value => (value.prompt == null) !== (value.turns == null);
+const inputError = 'Supply either prompt or at least two turns';
+
 const fixtures = z.record(nonBlank, nonBlank);
 const maxTimeout = 2 ** 31 - 1;
 
@@ -39,7 +43,7 @@ const maxTimeout = 2 ** 31 - 1;
 export const trialSchema = z.object({
   ...harnessOptions,
   task: nonBlank,
-  prompt: nonBlank,
+  prompt: nonBlank.optional(), turns: turns.optional(),
   result: resultPath,
   mode,
   fixtures: fixtures.default({}),
@@ -52,7 +56,7 @@ export const trialSchema = z.object({
     'signal must be an AbortSignal').optional(),
   recordingContext: z.unknown().optional(),
   evidenceRoot: z.string().optional(),
-}).refine(value => value.mode === 'absent' || value.instructions, 'missing instructions');
+}).refine(oneInput, inputError).refine(value => value.mode === 'absent' || value.instructions, 'missing instructions');
 
 // A saved suite can predate today's limits on new case IDs and repeat counts.
 const savedId = segment.refine(id => !id.includes('__'));
@@ -62,8 +66,8 @@ export const savedSuiteSchema = z.object({
 export const savedCellSchema = z.object({
   case_id: savedId, configuration_id: savedId, harness: z.string(), model: z.string(),
   mode, repeat: z.int().positive(), selected: z.boolean(), attempts: z.array(z.unknown()).min(1),
-  base_prompt: z.string(), prompt: z.string(),
-}).refine(cell => cell.mode === 'explicit'
+  base_prompt: z.string(), prompt: z.string(), turns: turns.optional(),
+}).refine(cell => !cell.turns || cell.turns[0].prompt === cell.base_prompt).refine(cell => cell.mode === 'explicit'
   ? cell.prompt.startsWith('Use the skill at ') && cell.prompt.endsWith(` ${cell.base_prompt}`)
   : cell.prompt === cell.base_prompt);
 export const savedAttemptSchema = z.object({
@@ -86,6 +90,7 @@ export const gradeSchema = z.object({
 /**
  * @typedef {object} CheckContext
  * @property {string} workspace Disposable copy of the saved workspace.
+ * @property {Array<{prompt:string, reply:string, updates:object[], calls:object[], stopReason:string}>} turns Ordered ACP responses.
  * @property {string} saved Path of the original recorded workspace.
  * @property {string} result Path of the recorded trial.
  * @property {Record<string, unknown>} run Recorded trial metadata.
@@ -101,14 +106,14 @@ export const checksSchema = z.record(nonBlank, check)
 
 const caseSchema = z.strictObject({
   id: safeId,
-  prompt: nonBlank,
+  prompt: nonBlank.optional(), turns: turns.optional(),
   fixtures: fixtures.nullish(),
   instructions: instructions.nullish(),
   checks: checksSchema,
   modes: z.array(mode).min(1)
     .refine(modes => new Set(modes).size === modes.length, 'duplicate mode').nullish(),
   repeats: positiveCount.nullish(),
-});
+}).refine(oneInput, inputError);
 
 const configurationSchema = z.strictObject({
   ...harnessOptions,

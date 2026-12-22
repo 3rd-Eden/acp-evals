@@ -96,6 +96,19 @@ Compare `absent` with `discovery` to test what happens when you make the skill a
 
 Try a related task too. If you ask for only the CSV header, does the agent still create a summary? The [combined suite](examples/instructions.eval.mjs) includes that case. It plans six trials. The [archive](docs/verification/README.md) contains four of the original five trials.
 
+## Change one prompt
+
+Use the [acp-evals skill](skills/acp-evals/SKILL.md) or an installed CLI. Load only trusted suite modules. These commands stay offline.
+
+```sh
+acp-evals plan suite.mjs --baseline results --format json
+acp-evals iterate suite.mjs --case edit --model gpt-6-luna --mode absent --baseline results
+```
+
+The plan shows what a recording in `results` would reuse and which trials need a fresh session. The iteration replays a matching trial or shows why the old evidence cannot test the edit. Use the case, model and mode from your plan.
+
+Only if you want to record that one trial, add `--record --out experiment-1` to the iteration. The new directory keeps the comparison separate from the baseline. For follow-up messages, use [one conversation](docs/authoring.md#test-a-correction) per trial.
+
 ## Record your own comparison
 
 Start with a rule you can check. For a repository policy, use `absent` and `present`. The prompt stays the same. Only the second workspace gets `AGENTS.md`.

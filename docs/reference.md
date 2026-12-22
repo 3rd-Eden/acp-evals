@@ -6,8 +6,9 @@ Run `npx acp-evals <command> --help` for accepted flags. A suite path names a tr
 
 | Command | Starts a model? | Result |
 |---|---|---|
-| `plan suite.mjs` | No | Prints the selected trials and the maximum trial count. |
-| `record suite.mjs --out dir` | Yes, for new attempts | Captures model turns, grades them, and writes suite and report files. `run` is an alias. |
+| `plan suite.mjs` | No | Shows the selected trials, maximum trial count, refresh count and historical cost estimate. |
+| `iterate suite.mjs --baseline dir --case id --model name` | Only with `--record --out NEW_DIR` | Replays one compatible trial or previews the change. |
+| `record suite.mjs --out dir` | Yes, for new attempts | Captures model turns, grades them, and writes suite and report files. The former run alias is disabled. |
 | `replay suite.mjs --recordings dir` | No | Verifies the source, grades a disposable copy, and prints the report. Use this in CI. |
 | `grade suite.mjs --results dir` | No | Updates the grades and report **in place**. |
 | `report dir --format json` | No | Reads saved grades and emits a report on stdout. |
@@ -30,16 +31,26 @@ Recording and in-place grading hold `.suite.lock` until the report is written. A
 
 The runner records `process_exit` as `124` for a timeout and `130` for cancellation. On POSIX, the runner gives the process tree 400 ms to stop before it forces the remaining processes to exit. If the runner cannot list descendants, it can stop the trial's process group immediately. In that case, a child that started a separate process group can survive.
 
+## Plan a refresh
+
+Use `plan --baseline DIR` or `plan --out DIR` with the same filters as a proposed recording. Both read saved results without writing. Use `--format json` for the queue. `reusable` includes failed assertions and grader changes. `stale` identifies changed inputs. `missing` has no completed trial. `blocked` means a terminal failure will not retry automatically. An incompatible or corrupt baseline stops the preview.
+
+`sessions` and `prompts` count the requests needed to refresh selected trials. Internal model calls can vary. `estimate.currencies` sums historical costs for those trials by currency. `--prices FILE` can price saved usage. `estimate.unknown` counts trials without a usable previous cost. These figures cannot predict a subscription percentage.
+
+`iterate` requires one case, one model or configuration and one matching trial. Repeat defaults to 1. Add `--mode` when needed. Offline replay uses a disposable copy. A stale or missing trial returns a preview with no current verdict. Explicit recording always samples that trial once, even if it matches. Use a new sibling directory. A missing baseline gives no earlier verdict or cost estimate. `iteration.json` stores the previous and current checks, grader information and evidence path. Development reports stay separate from acceptance. A changed prompt or grader limits the comparison.
+
 ## JavaScript API
 
 Import these names from `acp-evals`. Paths named `result` refer to **one trial attempt**. `resultRoot` and `recordings` refer to the **suite directory** containing `suite.json`.
 
 | Call | What the caller gets |
 |---|---|
+| `planIncremental(suite, { resultRoot, filter, prices })` | Read-only refresh plan and estimated costs. |
+| `await iterateSuite(suite, { baseline, filter, prices })` | Preview or replay one trial. Supply `record: true` and a fresh `resultRoot` only on request. |
 | `planSuite(suite, { resultRoot, filter })` | Validated trial matrix without an adapter launch. |
 | `await runSuite(suite, { resultRoot, concurrency, signal, observer })` | Persisted suite manifest and attempt outcomes. `harnessConcurrency` can cap concurrency per harness. |
 | `await replaySuite(suite, { recordings, filter, prices })` | Report from applying the current checks to a copy of the saved suite. |
-| `buildReport(resultRoot, { filter, prices, gates, baseline })` | Structured counts, rows, comparisons, gate decisions, and observer errors for saved grades. Set `baseline` to an earlier result directory to compare the same activation mode. |
+| `buildReport(resultRoot, { filter, prices, gates, baseline })` | Structured counts, rows, cost totals, comparisons, gate decisions, and observer errors for saved grades. Set `baseline` to an earlier result directory to compare the same activation mode. |
 | `await runTrial(options)` | One attempt’s run metadata. Supply `task`, `prompt`, `mode`, `model`, `harness`, and a fresh `result` path. Inspect `terminal_status` and `process_exit` before grading. |
 | `await gradeTrial(result, checks, { revision })` | Grade bound to the verified recording, also written to `grade.json`. |
 | `inspectGrade(result, checks, { revision })` | Saved grade with a `stale` flag. |
@@ -99,6 +110,10 @@ Each setup error increases the row's `grader_setup_errors` count. The report exc
 
 ## Check the prompted turn
 
+Supply exactly one of `prompt` or `turns`. A conversation has at least two objects with a nonempty `prompt` each. It uses the bundled ACP runtime. Custom `acpx` executables support single prompts only. The timeout covers the whole session. Explicit skill instructions apply to the first prompt. Verification checks the order, text, session ID, activity, model evidence and completion of each turn.
+
+Checks receive `turns` with each `prompt`, combined text `reply`, `updates`, `calls` and `stopReason`. The workspace contains the final state. `readTurnUpdates` and `readToolCalls` select the last turn. `skillActivation` checks all recorded turns. `readTelemetry` counts conversation prompts and tool calls, sums complete prompt usage and uses the latest session cost snapshot.
+
 For a recorded trial, `readToolCalls`, `skillActivation`, `readTelemetry` and the receipt example use only the session that received the prompt. The turn starts with the `session/prompt` request and ends with its response. The runner matches replies to file requests within that turn. It ignores updates from other sessions and activity outside the turn. Duration still measures the full attempt.
 
 If both peers use the same request ID, Sumo uses the message direction to match replies. If the prompt reply is ambiguous, the runner cannot seal the recording. A tool call with no status starts as `pending`. An ambiguous file reply gives the call the status `ambiguous`.
@@ -141,6 +156,12 @@ You can regrade and inspect a single mode. Comparing two modes requires both gra
 Run `acp-evals grade suite.mjs --results dir` without a mode filter to regrade both modes together. The fingerprint covers the grading policy version, check names, function source and the suite’s `graderRevision`. Change `graderRevision` when you change an imported helper or a captured value.
 
 Tool observations and provider usage have different coverage. An absent token count or bill is `null`. A reported zero remains `0`. Effort deltas use treatment minus baseline for comparable passing arms. `treatment_cost_per_success` includes spending on failed attempts. A single pair gives one observation.
+
+`rows[].effort.cost` gives the cost of the latest attempt. Each entry in `rows[].attempts` gives the attempt number, execution status, cost and its source, and `grade_passed`. For selected trials, `grade_passed` is `true` for a passing saved grade, `false` for a saved grade that failed, or `null` when the saved grade is unavailable. Use this field to find the cost of a passing attempt. Other rows have `grade_passed: null`.
+
+`rows[].effort.total_cost` includes all started attempts for that trial, including failures and retries after a change to the trial settings. The top-level `total_cost` covers the selected trials in the current result directory.
+
+Each total lists available amounts by currency in `entries` and counts attempts with unknown cost in `attempts_without_cost`. `value` gives a single sum when every started attempt has cost data in one shared currency. Otherwise it is `null`. The text report shows the amounts by currency and the number of attempts with unknown cost. An attempt that stops before its adapter reports final usage can have a partial amount.
 
 The table shows each trial's tool call count under `calls`. A missing count appears as `unknown`. The `Δ calls` column shows the treatment count minus the baseline count. If the baseline uses 3 calls and the treatment uses 5, the treatment row shows `5` and `+2`. Equal counts give `0`. A dash (`—`) means the comparison is unavailable.
 
