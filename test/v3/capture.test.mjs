@@ -269,6 +269,27 @@ test('cancellation stops a pending peer and its detached descendant', {
   for (const pid of launched) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
 
+test('completed shell calls cannot use hidden checks as input', async function privateCommand(t) {
+  const hidden = fileURLToPath(import.meta.url);
+  const trial = await setup(t, {
+    updates: [
+      {
+        sessionUpdate: 'tool_call',
+        title: 'Run command',
+        kind: 'execute',
+        toolCallId: 'shell',
+        status: 'completed',
+        locations: [{ path: hidden }]
+      }
+    ]
+  });
+  trial.rules = [{ verifier: { request: { hidden } } }];
+  await assert.rejects(capture(trial), { message: /private evaluator/, retryable: false });
+
+  trial.rules = [];
+  assert.equal((await capture(trial)).calls[0].kind, 'execute');
+});
+
 test('private evaluator reads and protocol drift invalidate the attempt before a follow-up', async function invalidAttempt(t) {
   const hidden = fileURLToPath(import.meta.url);
   const privateTrial = await setup(t, {

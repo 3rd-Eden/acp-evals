@@ -140,7 +140,7 @@ export async function capture(trial, { signal, root } = {}) {
         ...(trial.rules ?? []).map(rule => rule.verifier?.request.hidden)
       ].filter(Boolean);
       for (const call of calls) {
-        if (call.kind !== 'read' || call.status !== 'completed') continue;
+        if (call.status !== 'completed') continue;
         for (const path of call.paths) {
           const base = call.terminal?.cwd ?? (typeof call.input?.cwd === 'string' ? call.input.cwd : '.');
           const target = resolve(cwd, base, path);
@@ -148,7 +148,7 @@ export async function capture(trial, { signal, root } = {}) {
             target.split(sep).includes('.acp-evals') ||
             privatePaths.some(file => isPathInside(resolve(file), target))
           ) {
-            throw Object.assign(new Error('Agent read private evaluator inputs'), { retryable: false });
+            throw Object.assign(new Error('Agent accessed private evaluator inputs'), { retryable: false });
           }
         }
       }
