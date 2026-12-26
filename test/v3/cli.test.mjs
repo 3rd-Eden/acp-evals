@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { terminateTree } from '@a5omic/kill-tree';
 import { execa } from 'execa';
 import { waitUntil } from 'sumo/util';
 import pkg from '../../package.json' with { type: 'json' };
@@ -411,6 +412,62 @@ describe('acp-evals command line', { concurrency: 4 }, function commands() {
     }
     assert.equal(await readFile(join(cwd, 'all.bundle'), 'utf8'), saved);
   });
+
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    test(`${signal} cancels an isolated trial and removes its process tree and profile`, async function isolated(t) {
+      const { cwd, write } = await project(t, {
+        ...files,
+        'probe.mjs': `import {writeFileSync} from 'node:fs'
+        writeFileSync(new URL('profile', import.meta.url), JSON.stringify({
+          profile: process.env.CODEX_HOME, launcher: process.ppid
+        }))`
+      });
+      const local = {
+        command: `"${process.execPath}" "--import=${join(cwd, 'probe.mjs')}" "${peer}"`,
+        harness: 'codex',
+        isolated: true,
+        model: 'fixture'
+      };
+      // Repeat SIGTERM while cleanup is in progress. Leave SIGINT to the CLI alone.
+      await write(
+        config,
+        `process.once('SIGTERM', () => process.kill(process.pid, 'SIGTERM'))
+        export default ${JSON.stringify({ agents: { local } })}`
+      );
+      const pids = join(cwd, 'started');
+      const child = invoke(cwd, ['--live', ...present, ...json], {
+        CODEX_HOME: cwd,
+        TMPDIR: cwd,
+        ACP_EVAL_MODE: 'delay',
+        ACP_EVAL_PIDS: pids,
+        ACP_EVAL_DETACHED: '1',
+        ACP_EVAL_HOLD: '1',
+        ACP_EVAL_RELEASE: join(cwd, 'resume')
+      });
+      const pending = [child.pid];
+      t.after(async function stopOrphans() {
+        await Promise.all(pending.map(pid => terminateTree(pid, { gracePeriodMs: 100 })));
+      });
+
+      await waitUntil(() => existsSync(pids), { timeoutMs: 20_000 });
+      const [info, started] = await Promise.all([
+        readFile(join(cwd, 'profile'), 'utf8'),
+        readFile(pids, 'utf8')
+      ]);
+      const { profile, launcher } = JSON.parse(info);
+      pending.push(launcher, ...started.trim().split('\n').map(Number));
+      assert.equal(pending.length, 4);
+      assert.ok(existsSync(join(profile, 'config.toml')));
+
+      child.kill(signal);
+      const response = await child;
+      assert.equal(response.exitCode, 130, response.signal ?? response.stderr);
+      assert.equal(JSON.parse(response.stdout).trials[0].status, 'cancelled');
+      assert.equal(existsSync(profile), false);
+      for (const pid of pending) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      pending.length = 0;
+    });
+  }
 
   for (const [format, flags] of [
     ['tree', []],

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import { chmod, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readSecureFile } from '@openclaw/fs-safe/secure-file';
@@ -12,6 +12,8 @@ import { assertPath, materialize, validateSnapshot } from './snapshots.mjs';
 
 // Pin the Node 24 Alpine index. Only the local daemon and this preinstalled image are trusted.
 const image = 'node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f';
+// Docker Desktop can miss the short name. Keep the recorded image identity stable.
+const dockerImage = 'docker.io/library/' + image;
 const maxBuffer = 1024 * 1024;
 const isolation = [
   '--pull=never',
@@ -173,8 +175,17 @@ export async function runVerification(prepared, { signal } = {}) {
   if (process.platform !== 'darwin' && process.platform !== 'linux')
     return { status: 'unverified', reason: 'Verification needs a local Unix Docker daemon' };
 
-  const rootDir =
-    process.platform === 'darwin' ? tmpdir() : resolveSecureTempRoot({ fallbackPrefix: 'acp-verify' });
+  // The system temp directory can be shared. Refuse an unsafe child instead of repairing its mode.
+  const rootDir = resolveSecureTempRoot({
+    fallbackPrefix: 'acp-verify',
+    mkdirSync: fs.mkdirSync,
+    descriptor: {
+      ...fs,
+      fchmodSync() {
+        throw new Error('Verifier temporary directory must already have private permissions');
+      }
+    }
+  });
 
   return withTempWorkspace({ rootDir, prefix: 'acp-verify-' }, async function verify({ dir }) {
     const docker = execa({
@@ -192,7 +203,7 @@ export async function runVerification(prepared, { signal } = {}) {
       maxBuffer,
       reject: false
     });
-    const available = await docker('docker', ['image', 'inspect', '--format={{.Id}}', image], {
+    const available = await docker('docker', ['image', 'inspect', '--format={{.Id}}', dockerImage], {
       cancelSignal: signal
     });
     if (signal?.aborted) throw new DOMException('Verification cancelled', 'AbortError');
@@ -222,7 +233,7 @@ export async function runVerification(prepared, { signal } = {}) {
         '--workdir=' + posix.join('/work', cwd),
         '--entrypoint=' + command[0],
         '--',
-        image,
+        dockerImage,
         ...command.slice(1)
       ]);
       if (signal?.aborted) throw new DOMException('Verification cancelled', 'AbortError');

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execa } from 'execa';
 import { snapshot } from '../../src/snapshots.mjs';
 import { prepareVerification, runVerification } from '../../src/verify.mjs';
+import { project } from './plan-project.mjs';
 
 const empty = { evidence: { workspace: { entries: [], bodies: {} } } };
 const options = {
@@ -19,6 +20,40 @@ const options = {
 };
 
 describe('local Docker verifier', options, function backend() {
+  test('verifies recorded files without TMPDIR, TMP or TEMP', async function sharedTemp(t) {
+    const { cwd, write } = await project(t, {});
+    const cli = join(import.meta.dirname, '../../cli.mjs');
+    await execa(process.execPath, [cli, 'demo', '--copy', 'replay'], { cwd });
+    const suite = 'replay/chapters.acp-evals.mjs';
+    const config = 'replay/acp-evals.config.mjs';
+    const [chapters] = await Promise.all([
+      readFile(join(cwd, suite), 'utf8'),
+      rename(join(cwd, config), join(cwd, 'replay/reel.config.mjs'))
+    ]);
+    await Promise.all([
+      write(suite, "import {verify} from 'acp-evals'\n" + chapters.replace('timestamps,', "verify('read'),")),
+      write(
+        config,
+        `import {defineVerifier} from 'acp-evals'
+        import {exits} from 'acp-evals/scorers'
+        import config from './reel.config.mjs'
+        const request = {base:'final',command:['cat','chapters.vtt'],timeoutMs:5000}
+        export default {...config,verifiers:[defineVerifier('read',request,[exits(0)])]}`
+      )
+    ]);
+    const args = ['chapters', '--condition', 'discovery', '--from', 'reel-e0f8.acp-bundle', '--verify'];
+    const { stdout, stderr, exitCode } = await execa(process.execPath, [cli, ...args, '--format', 'json'], {
+      cwd: join(cwd, 'replay'),
+      extendEnv: false,
+      env: { PATH: process.env.PATH },
+      reject: false
+    });
+    assert.equal(exitCode, 0, stderr || stdout);
+    const { summary } = JSON.parse(stdout);
+    assert.equal(summary.verified, 1);
+    assert.equal(summary.live, 0);
+  });
+
   test('runs one frozen hidden test on the final tree and the original control with a submitted test', async function control(t) {
     const dir = await mkdtemp(join(tmpdir(), 'acp-verify-control-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -182,7 +217,9 @@ describe('local Docker verifier', options, function backend() {
       assert.equal(sandbox.Mounts.length, 1);
       assert.equal(sandbox.Mounts[0].ReadOnly, true);
       const parent = dirname(sandbox.Mounts[0].Source);
-      assert.ok(existsSync(parent));
+      const workspace = await stat(parent);
+      assert.equal(workspace.mode & 0o777, 0o700);
+      assert.equal(workspace.uid, process.getuid());
       while (true) {
         const { stdout } = await docker('docker', ['top', id, '-eo', 'pid,ppid']);
         const processes = stdout

@@ -347,13 +347,17 @@ for (const command of [program, share]) {
 globalThis.console = new Console({ stdout: process.stderr });
 // Use the original declaration line for suites that tsx transforms at load time.
 process.setSourceMapsEnabled(true);
+
+function cancel() {
+  controller.abort();
+  process.exitCode = 130;
+}
+
+// Keep these listeners through cleanup. A once listener disappears before
+// signal-exit checks whether to re-raise the signal for a private profile.
+process.on('SIGINT', cancel);
+process.on('SIGTERM', cancel);
 try {
-  function cancel() {
-    controller.abort();
-    process.exitCode = 130;
-  }
-  process.once('SIGINT', cancel);
-  process.once('SIGTERM', cancel);
   await program.parseAsync();
 } catch (error) {
   if (error instanceof CommanderError) process.exitCode = error.exitCode ? 2 : 0;
@@ -370,5 +374,7 @@ try {
     console.error('acp-evals: %s', stripVTControlCharacters(message));
   }
 } finally {
+  process.off('SIGINT', cancel);
+  process.off('SIGTERM', cancel);
   if (signal.aborted) process.exitCode = 130;
 }
