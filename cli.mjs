@@ -1,222 +1,374 @@
 #!/usr/bin/env node
-import { writeJsonFile } from './results.mjs';
-import { countArgument, pricesSchema } from './schema.mjs';
-import { trialFilters } from './selection.mjs';
-import { readFileSync } from 'node:fs';
-import { Argument, Command, CommanderError, InvalidArgumentError, Option } from 'commander';
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { gradeSuiteResults, planIncremental, runSuiteWithFinalizer } from './suite.mjs';
-import { iterateSuite } from './iteration.mjs';
-import { replaySuite } from './replay.mjs';
-import { buildReport, createConsoleReporter, exitStatus, renderTable } from './report.mjs';
+import { Console } from 'node:console';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
+import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
+import { z } from 'zod';
+import pkg from './package.json' with { type: 'json' };
+import { compare, render } from './src/report.mjs';
 
-function positive(value) {
-  const count = countArgument.safeParse(value);
-  if (!count.success) throw new InvalidArgumentError('Expected a positive integer.');
-  return count.data;
-}
-
-function pathValue(value) {
-  if (!value) throw new InvalidArgumentError('Expected a non-empty path.');
-  return value;
-}
-
-function addFilters(command) {
-  for (const { flag, metavar } of Object.values(trialFilters)) {
-    command.option(`--${flag} <${metavar}>`, `Select by ${flag} (repeatable)`, (value, previous = []) => [
-      ...previous, flag === 'repeat' ? positive(value) : value,
-    ]);
+function value(input, previous = undefined) {
+  if (previous !== undefined) throw new InvalidArgumentError('Supply this option once.');
+  if (!input.trim() || input.startsWith('-')) {
+    throw new InvalidArgumentError('Expected a non-empty value. Prefix paths starting with "-" with "./".');
   }
-  return command;
+
+  return input;
 }
 
-function trialFilter(options) {
-  const entries = Object.entries(trialFilters)
-    .filter(([, { flag }]) => options[flag] !== undefined)
-    .map(([key, { flag }]) => [key, options[flag]]);
-  if (entries.length) return Object.fromEntries(entries);
-}
-
-async function loadExport(path, key) {
-  const module = await import(pathToFileURL(resolve(path)).href);
-  const value = module[key] ?? module.default;
-  if (value === undefined) throw new Error(`${path} must export ${key} or a default export`);
-  if (key === 'suite' && typeof value === 'function') {
-    throw new Error(`${path} exports a suite factory. Call it with your configurations in a local module and export the returned suite object.`);
+function positive(input, previous = undefined) {
+  if (!/^[1-9]\d*$/.test(input) || !Number.isSafeInteger(Number(input))) {
+    throw new InvalidArgumentError('Expected a positive integer.');
   }
-  return value;
+
+  return Number(value(input, previous));
 }
 
-function readPrices(path) {
-  if (!path) return;
-  const source = readFileSync(path, 'utf8');
-  let value;
-  try {
-    value = JSON.parse(source);
-  } catch (error) {
-    throw new Error(`invalid prices ${path}: ${error.message}`, { cause: error });
-  }
-  const prices = pricesSchema.safeParse(value);
-  if (!prices.success) throw new Error(`invalid prices ${path}: ${prices.error.message}`);
-  return prices.data;
-}
-
-function saveReport(directory, options) {
-  const report = buildReport(directory, options);
-  writeJsonFile(join(directory, 'report.json'), report);
-  return report;
-}
-
-function present(report, stream, format, interrupted = false) {
-  stream.write(format === 'json' ? JSON.stringify(report) + '\n' : renderTable(report));
-  for (const item of report.observer_errors) process.stderr.write(`reporter error: ${item.error}\n`);
-  return exitStatus({ signal: interrupted, cells: report.rows, suiteStatus: report.suite_status,
-    gate: report.gates, observerErrors: report.observer_errors });
-}
-
-async function plan(suitePath, options) {
-  const filter = trialFilter(options);
-  const suite = await loadExport(suitePath, 'suite');
-  const preview = planIncremental(suite, {
-    resultRoot: options.baseline ?? options.out ?? join(tmpdir(), 'acp-evals-plan-' + randomUUID()),
-    filter, prices: readPrices(options.prices),
-  });
-  if (options.format === 'json') console.log(JSON.stringify(preview));
-  else {
-    console.log('suite', preview.suite_id);
-    console.log('selected', preview.selected);
-    console.log('maximum', preview.maximum);
-    console.log('case harness model mode repeat state reason');
-    for (const cell of preview.cells) {
-      console.log(cell.case_id, cell.harness, cell.model, cell.mode, cell.repeat, cell.state, cell.reason);
+const program = new Command()
+  .name('acp-evals')
+  .version(pkg.version)
+  .description(
+    'Replay recorded agent trials in a trusted project. Filter by suite, scenario, prompt or trial ID.'
+  )
+  .exitOverride()
+  .showHelpAfterError('Run acp-evals --help for usage. Preview a selection with --plan.')
+  .enablePositionalOptions()
+  .hook('preSubcommand', function scope(parent, command) {
+    // Even flags before a subcommand must belong to it. Never inherit live permissions.
+    for (const option of parent.options) {
+      const key = option.attributeName();
+      const input = parent.getOptionValue(key);
+      if (input === undefined) continue;
+      if (!command.options.some(item => item.attributeName() === key)) {
+        throw new Error(`${option.long} is unavailable for ${command.name()}`);
+      }
+      command.setOptionValue(key, input);
     }
-    console.log('If recorded', preview.sessions, 'sessions', preview.prompts, 'prompts');
-    console.log('Historical cost estimate', JSON.stringify(preview.estimate));
-  }
-  return 0;
+  })
+  .addHelpText(
+    'after',
+    `
+Examples
+  acp-evals demo --condition discovery   # replay a passing example
+  acp-evals demo                         # includes a recorded failure, exit 1
+  npx acp-evals demo --copy regrade      # create an editable offline example
+  acp-evals release --plan
+  acp-evals release --live --max-sessions 2
+  acp-evals release --agent luna --condition present --repeat 1
+  acp-evals --changed --files-from changed.txt --plan
+  acp-evals export release --preview
+
+Only run trusted local suites and config. Even --plan imports project code.
+Replay needs no provider. --live can spend money. --verify runs project
+checks in Docker. With --from, only an explicit --verify can run those
+local checks against bundle files. --live is unavailable with --from.
+The host can set ACP_EVALS_TASK to a grant ID for all delegated processes.
+Exit 0 for success, 1 for failed checks, 2 for incomplete work or errors,
+130 for cancellation.`
+  );
+
+const controller = new AbortController();
+const { signal } = controller;
+
+function output(options, data, text) {
+  const result = options.format === 'json' ? JSON.stringify(data) : stripVTControlCharacters(text());
+  process.stdout.write(result + '\n');
 }
 
-async function iterate(suitePath, options) {
-  const suite = await loadExport(suitePath, 'suite');
-  const controller = new AbortController();
-  const interrupt = () => controller.abort();
-  process.once('SIGINT', interrupt);
+function project(options) {
+  const cwd = resolve(options.cwd ?? '.');
+  const state = options.state ?? process.env.ACP_EVALS_STATE ?? '.acp-evals';
+  if (!state.trim()) throw new Error('Supply a non-empty ACP_EVALS_STATE directory.');
+
+  return { ...options, cwd, root: resolve(cwd, state), task: process.env.ACP_EVALS_TASK, signal };
+}
+
+async function evaluate(options) {
+  const progress =
+    process.stderr.isTTY &&
+    options.format !== 'json' &&
+    setTimeout(function waiting() {
+      const work = options.plan
+        ? 'Planning'
+        : options.live
+          ? 'Running authorized trials'
+          : 'Reviewing evidence';
+      process.stderr.write(work + '…\n');
+    }, 1000);
   try {
-    const result = await iterateSuite(suite, { baseline: options.baseline, filter: trialFilter(options),
-      prices: readPrices(options.prices), resultRoot: options.out, record: options.record, signal: controller.signal });
-    console.log(JSON.stringify(result, null, options.format === 'json' ? 0 : 2));
-    if (controller.signal.aborted) return 130;
-    if (!result.current) return 0;
-    if (result.current.status !== 'completed' || result.current.setup_errors) return 2;
-    return result.current.passed ? 0 : 1;
+    const { run } = await import('./src/run.mjs');
+    const report = await run(options);
+    output(options, report, () => render(report, options));
+    process.exitCode = report.exitCode;
   } finally {
-    process.off('SIGINT', interrupt);
+    if (progress) clearTimeout(progress);
   }
 }
 
-async function run(suitePath, options) {
-  const filter = trialFilter(options);
-  const suite = await loadExport(suitePath, 'suite');
-  const reporter = options.reporter && await loadExport(options.reporter, 'reporter');
-  if (options.reporter && typeof reporter?.log !== 'function') throw new Error('expected a Consola reporter with a log method');
-  const prices = readPrices(options.prices);
-  const directory = resolve(options.out);
-  const controller = new AbortController();
-  const interrupt = () => controller.abort();
-  process.once('SIGINT', interrupt);
-  try {
-    const report = await runSuiteWithFinalizer(suite, {
-      resultRoot: directory, concurrency: options.concurrency, filter,
-      signal: controller.signal, observer: createConsoleReporter(process.stderr, reporter),
-    }, () => saveReport(directory, { filter, prices }));
-    return present(report, process.stderr, 'text', controller.signal.aborted);
-  } catch (error) {
-    if (controller.signal.aborted) return 130;
-    throw error;
-  } finally {
-    process.off('SIGINT', interrupt);
-  }
+const demo = program
+  .command('demo')
+  .description('Replay the scripted chapters example offline. Use demo receipt for the Grok recording.')
+  .argument('[filter]', 'example to replay', value)
+  .option('--copy <directory>', 'copy the chapters example to a new directory here without running it', value)
+  .action(async function replay(filter, options) {
+    if (options.copy) {
+      if (filter || Object.keys(options).some(key => key !== 'copy' && key !== 'format')) {
+        throw new Error('Use demo --copy <directory> alone or with --format. Apply filters during replay.');
+      }
+      const { copyDemo } = await import('./src/demo.mjs');
+      const result = await copyDemo(options.copy);
+      output(options, result, () =>
+        [
+          `Copied the chapters example to ${result.directory}.`,
+          `To regrade, remove the line with “timestamps,” from ${result.suite}.`,
+          result.command
+        ].join('\n')
+      );
+
+      return;
+    }
+    const cwd = fileURLToPath(new URL('./examples/replay/', import.meta.url));
+    await evaluate({
+      ...options,
+      cwd,
+      from: resolve(cwd, filter === 'receipt' ? 'grok-4.7.acp-bundle' : 'reel-e0f8.acp-bundle'),
+      filter: filter ?? 'chapters',
+      signal
+    });
+  });
+
+program
+  .argument('[filter]', 'substring to select', value)
+  .option('--from <bundle>', 'use only this bundle with trusted local graders', value)
+  .option('--live', 'allow new model sessions for missing or stale trials')
+  .option('--fresh', 'request new attempts with --live, or preview with --plan')
+  .option('--max-sessions <n>', 'limit new sessions including retries, or preview the cap', positive)
+  .option('--verify', 'allow isolated Docker verification of untrusted output')
+  .action(async function runSelection(filter, options) {
+    if (options.from && (options.live || options.fresh || options.maxSessions)) {
+      throw new Error(
+        '--from is read-only. Remove --live, --fresh and --max-sessions. Check the selection with --plan.'
+      );
+    }
+    if ((options.fresh || options.maxSessions) && !options.live && !options.plan) {
+      throw new Error('--fresh and --max-sessions require --live or --plan.');
+    }
+    await evaluate({ ...project(options), filter });
+  });
+
+const share = program
+  .command('export')
+  .description('Review or write selected recordings. Inspect private data before sharing.')
+  .argument('[filter]', 'substring to select', value)
+  .option('--preview', 'show prompts, tools, files and receipts without writing')
+  .option('--out <file>', 'create a new private bundle', value)
+  .option('--omit <paths...>', 'omit file bodies only. Copies can remain in transcripts and grades.')
+  .action(async function shareSelection(filter, options) {
+    if (Boolean(options.preview) === Boolean(options.out))
+      throw new Error('Choose --preview or --out <file>.');
+    const settings = project(options);
+    const { run } = await import('./src/run.mjs');
+    const { makeBundle, describeBundle, writeBundle, readRecording } = await import('./src/store.mjs');
+    const report = await run({ ...settings, filter, plan: true });
+    const missing = report.trials.filter(trial => !trial.recordingId);
+    if (missing.length || !report.trials.length || report.exitCode) {
+      const details = missing.map(trial => `${trial.id} (${trial.reason ?? trial.status})`);
+      throw new Error(
+        `Export needs a complete recording for every selected trial. Narrow the filter or check --plan.\n${[...report.diagnostics, ...details].join('\n')}`
+      );
+    }
+
+    const records = [];
+    for (const trial of report.trials) records.push(await readRecording(settings.root, trial.recordingId));
+    const bundle = await makeBundle(settings.root, records, { omit: options.omit });
+    if (options.preview) {
+      const preview = await describeBundle(bundle);
+      output(options, preview, () => JSON.stringify(preview, null, 2));
+
+      return;
+    }
+    const path = resolve(settings.cwd, options.out);
+    signal.throwIfAborted();
+    await writeBundle(path, bundle);
+    output(
+      options,
+      { path, recordings: records.length, omissions: bundle.omissions },
+      () =>
+        `Wrote ${records.length} recording${records.length === 1 ? '' : 's'} to ${path}. Review with acp-evals inspect before sharing.`
+    );
+  });
+
+const inspect = program
+  .command('inspect')
+  .description('Check integrity and review bundle contents without loading any project code.')
+  .argument('<bundle>', 'bundle file', value)
+  .action(async function inspectData(file, options) {
+    const { readBundle, describeBundle } = await import('./src/store.mjs');
+    const review = await describeBundle(await readBundle(resolve(options.cwd ?? '.', file)));
+    output(options, review, () => JSON.stringify(review, null, 2));
+  });
+
+const pin = program
+  .command('promote')
+  .description('Select an existing completed attempt for future replay of its exact inputs.')
+  .argument('<recording-id>', 'local recording ID', value)
+  .action(async function pinAttempt(id, options) {
+    const { promote } = await import('./src/store.mjs');
+    const record = await promote(project(options).root, id);
+    const { trialId, key, attempt } = record;
+    output(
+      options,
+      { recordingId: id, trialId, key, attempt },
+      () => `Selected ${id} for ${trialId} · attempt ${attempt}`
+    );
+  });
+
+const diff = program
+  .command('compare')
+  .description('Compare two bundles or two local recording IDs without executing project code.')
+  .argument('<before>', 'bundle path or ID', value)
+  .argument('<after>', 'bundle path or ID', value)
+  .action(async function compareAttempts(before, after, options) {
+    const { cwd, root } = project(options);
+    const inputs = [before, after];
+    const local = inputs.map(item => z.uuid().safeParse(item).success);
+    if (local[0] !== local[1]) throw new Error('Compare two bundle files or two recording IDs.');
+    const { readBundle, readRecording, grades } = await import('./src/store.mjs');
+    const [left, right] = await Promise.all(
+      inputs.map(async function evidence(input) {
+        if (!local[0]) return readBundle(resolve(cwd, input));
+        const record = await readRecording(root, input);
+        const results = await grades(root, record);
+
+        return { recordings: [record], grades: results.map(grade => ({ recordingId: input, grade })) };
+      })
+    );
+    const { data, lines } = compare(left, right);
+    output(options, data, () => lines.join('\n'));
+  });
+
+const grant = program
+  .command('grant')
+  .description('Issue one host allowance. Pass the printed ID to workers in ACP_EVALS_TASK.')
+  .requiredOption('--max-sessions <n>', 'ceiling shared across all commands and retries', positive)
+  .action(async function grantTask(options) {
+    if (process.env.ACP_EVALS_TASK !== undefined) {
+      throw new Error('A delegated process cannot issue another grant. Ask the host for an allowance.');
+    }
+    const { cwd, root, maxSessions } = project(options);
+    const { loadConfig } = await import('./src/discover.mjs');
+    const { issueTask } = await import('./src/budget.mjs');
+    const config = await loadConfig(cwd);
+    if (!Object.keys(config.agents).length)
+      throw new Error('Configure agents in acp-evals.config.mjs before granting sessions.');
+    signal.throwIfAborted();
+    const task = await issueTask(root, config, { maxSessions });
+    output(options, { task, maxSessions: Math.min(config.taskBudget.sessions, maxSessions) }, () => task);
+  });
+
+program
+  .command('migrate')
+  .description('Preview source edits without loading suites. Keep the original v2 checkout for comparison.')
+  .argument('<files...>', 'source files relative to --cwd')
+  .addOption(
+    new Option('--source <revision>', 'input syntax').choices(['v2', 'draft', 'v3']).makeOptionMandatory()
+  )
+  .addOption(
+    new Option('--target <revision>', 'output syntax').choices(['draft', 'v3']).makeOptionMandatory()
+  )
+  .option('--write', 'apply resolved edits, including in-place draft/v3 changes')
+  .action(async function transform(files, options) {
+    for (const file of files) value(file);
+    const { migrate } = await import('./src/migrate.mjs');
+    signal.throwIfAborted();
+    const result = await migrate({
+      cwd: resolve(options.cwd ?? '.'),
+      files,
+      from: options.source,
+      to: options.target,
+      write: options.write
+    });
+    output(options, result, function reportMigration() {
+      const lines = [options.write ? 'Migration' : 'Preview · no writes'];
+      for (const [label, items] of [
+        ['Edit', result.edits],
+        ['Unresolved', result.unresolved]
+      ]) {
+        for (const item of items)
+          lines.push(`${label} ${item.file}:${item.line}:${item.column} · ${item.reason} · ${item.action}`);
+      }
+      for (const file of result.written) lines.push(`Wrote ${file}`);
+      if (options.write && result.unresolved.length && !result.written.length)
+        lines.push('No files written.');
+      if (lines.length === 1) lines.push('No changes needed.');
+
+      return lines.join('\n');
+    });
+    if (result.unresolved.length) process.exitCode = 2;
+  });
+
+for (const command of [program, ...program.commands]) {
+  command.addOption(
+    new Option('--format <format>', 'output format (default tree)').choices(['tree', 'json'])
+  );
+  if (command !== demo) command.option('--cwd <dir>', 'project directory for relative paths', value);
+}
+for (const command of [program, share, grant, pin, diff]) {
+  command.option('--state <dir>', 'private storage (default ACP_EVALS_STATE or .acp-evals)', value);
+}
+for (const command of [program, demo]) {
+  command
+    .option('--plan', 'list trials and estimate work without launching agents or verifiers')
+    .option('--matrix', 'compare scores across agents')
+    .option('--verbose', 'include score details and recording history');
+}
+for (const command of [program, demo, share]) {
+  command.addOption(
+    new Option('--condition <name>', 'select a condition').choices([
+      'present',
+      'absent',
+      'discovery',
+      'explicit'
+    ])
+  );
+}
+for (const command of [program, share]) {
+  command
+    .option('--agent <id>', 'select a configured alias', value)
+    .option('--repeat <n>', 'select a one-based sample', positive)
+    .option('--ci', 'block committed .only focus')
+    .option('--changed', 'select affected trials (default Git changes since HEAD)')
+    .option('--since <rev>', 'include changes from the merge base with --changed', value)
+    .option('--files-from <file>', 'supply newline-separated changed paths with --changed', value);
 }
 
-async function grade(suitePath, options) {
-  const filter = trialFilter(options);
-  const suite = await loadExport(suitePath, 'suite');
-  const directory = resolve(options.results);
-  const prices = readPrices(options.prices);
-  const report = await gradeSuiteResults(suite, { resultRoot: directory, filter },
-    () => saveReport(directory, { filter, prices }));
-  return present(report, process.stderr, 'text');
-}
-
-function report(directory, options) {
-  const result = buildReport(resolve(directory), { filter: trialFilter(options), prices: readPrices(options.prices), baseline: options.baseline });
-  return present(result, process.stdout, options.format);
-}
-
-async function main(argv) {
-  let status = 0;
-  const program = new Command()
-    .name('acp-evals')
-    .description('Plan, record, grade, replay, and report on ACP evaluations.')
-    .addHelpText('after', `
-Export a suite object as \`suite\` or the default export of a trusted local module.
-Exit 0 when suite gates pass, 1 when quality or efficiency is unmet, 2 for invalid
-configuration, missing required modes, incompatible graders or incomplete infrastructure,
-and 130 after SIGINT.`)
-    .exitOverride();
-  const action = handler => async (path, options) => {
-    status = await handler(path, options);
-  };
-
-  const suiteModule = () => new Argument('<suite>', 'Local suite module').argParser(pathValue);
-  addFilters(program.command('plan').addArgument(suiteModule()).description('Print the selected trial matrix'))
-    .option('--out <dir>', 'Result directory used to plan trial paths', pathValue)
-    .addOption(new Option('--baseline <dir>', 'Compare with saved results').argParser(pathValue).conflicts('out'))
-    .option('--prices <file>', 'Model token prices', pathValue)
-    .addOption(new Option('--format <format>').choices(['json', 'text']).default('text'))
-    .action(action(plan));
-  addFilters(program.command('iterate').addArgument(suiteModule()).description('Preview or replay one development trial offline'))
-    .requiredOption('--baseline <dir>', 'Saved suite directory', pathValue)
-    .option('--record', 'Record one new development trial')
-    .option('--out <dir>', 'New directory for --record', pathValue)
-    .option('--prices <file>', 'Model token prices', pathValue)
-    .addOption(new Option('--format <format>').choices(['json', 'text']).default('text'))
-    .action(action(iterate));
-  addFilters(program.command('record').addArgument(suiteModule()).description('Run the configured agent and record each trial before grading'))
-    .requiredOption('--out <dir>', 'Result directory', pathValue)
-    .option('--concurrency <n>', 'Maximum simultaneous trials', positive)
-    .option('--reporter <module>', 'Custom reporter module', pathValue)
-    .option('--prices <file>', 'Model token prices for estimated costs', pathValue)
-    .action(action(run));
-  addFilters(program.command('grade').addArgument(suiteModule()).description('Apply current assertions to saved trials'))
-    .requiredOption('--results <dir>', 'Saved result directory', pathValue)
-    .option('--prices <file>', 'Model token prices for estimated costs', pathValue)
-    .action(action(grade));
-  addFilters(program.command('replay').addArgument(suiteModule()).description('Regrade recorded model trials without changing their snapshots'))
-    .requiredOption('--recordings <dir>', 'Recorded suite directory', pathValue)
-    .addOption(new Option('--format <format>', 'Output format').choices(['json', 'text']).default('text'))
-    .option('--prices <file>', 'Model token prices for estimated costs', pathValue)
-    .action(action(async (path, options) => {
-      const suite = await loadExport(path, 'suite');
-      const report = await replaySuite(suite, { recordings: options.recordings, filter: trialFilter(options), prices: readPrices(options.prices) });
-      return present(report, process.stdout, options.format);
-    }));
-  addFilters(program.command('report').addArgument(new Argument('<dir>', 'Saved result directory').argParser(pathValue)).description('Report on saved trials'))
-    .option('--baseline <dir>', 'Compare with the same trials from an earlier instruction revision', pathValue)
-    .addOption(new Option('--format <format>', 'Output format').choices(['json', 'text']).default('text'))
-    .option('--prices <file>', 'Model token prices for estimated costs', pathValue)
-    .action(action(report));
-
-  await program.parseAsync(argv.length ? argv : ['--help'], { from: 'user' });
-  return status;
-}
-
+// Keep console output from trusted suites and graders off the report stream.
+globalThis.console = new Console({ stdout: process.stderr });
+// Use the original declaration line for suites that tsx transforms at load time.
+process.setSourceMapsEnabled(true);
 try {
-  process.exitCode = await main(process.argv.slice(2));
+  function cancel() {
+    controller.abort();
+    process.exitCode = 130;
+  }
+  process.once('SIGINT', cancel);
+  process.once('SIGTERM', cancel);
+  await program.parseAsync();
 } catch (error) {
-  if (!(error instanceof CommanderError)) process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = error instanceof CommanderError && error.exitCode === 0 ? 0 : 2;
+  if (error instanceof CommanderError) process.exitCode = error.exitCode ? 2 : 0;
+  else {
+    process.exitCode = 2;
+    let message = String(error?.message ?? error);
+    if (error instanceof z.ZodError) message = z.prettifyError(error);
+    else if (message === 'No *.acp-evals.mjs, .js or .ts suites discovered')
+      message += '.\nUse --cwd to select a project or try acp-evals demo --condition discovery.';
+    else if (message === 'No trials match the selected filters and focus')
+      message += '.\nRemove the filters and run --plan. Check for .only in the suite.';
+    else if (message.startsWith('Unknown agent "'))
+      message += '.\nUse an alias from acp-evals.config.mjs, .js or .ts.';
+    console.error('acp-evals: %s', stripVTControlCharacters(message));
+  }
+} finally {
+  if (signal.aborted) process.exitCode = 130;
 }

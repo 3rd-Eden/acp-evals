@@ -1,0 +1,1434 @@
+{
+  "version": 3,
+  "recordings": [
+    {
+      "version": 3,
+      "id": "9d23dd3d-a64e-48a1-a793-6b4203715bb5",
+      "trialId": "chapters.acp-evals.mjs#chapters:reel:absent:1",
+      "key": "72196a40c3beefa26e0432f06bdaf9e0d6e8591edf0ad68102656e7dfaa48fc9",
+      "attempt": 1,
+      "suite": "chapters.acp-evals.mjs",
+      "scenario": {
+        "id": "chapters",
+        "prompt": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+      },
+      "prompts": [
+        "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+      ],
+      "condition": "absent",
+      "repeat": 1,
+      "agent": {
+        "id": "reel",
+        "harness": "local",
+        "model": "scripted",
+        "settings": {}
+      },
+      "original": {
+        "entries": [
+          {
+            "path": "takes.csv",
+            "kind": "file",
+            "digest": "d6404e81f7db946555680145359f0e7bb967901b399924a94fadd9bd509fd48f",
+            "executable": false
+          }
+        ],
+        "bodies": {
+          "takes.csv": "dGl0bGUsbXMKUGxhdGZvcm0gaHVtLDU3NTkyClRpY2tldCBnYXRlLDY1NDkxCkJyYWtlIGhpc3MsNTI1ODUKU2lnbmFsIGJlbGwsMjg2NQpOaWdodCB0cmFpbiw2MDU0OAo="
+        }
+      },
+      "instructionRevision": "d4d339e714ef164d2881f7ddfcec58ee084cb3153f254d985e721c2c4217529f",
+      "evidence": {
+        "turns": [
+          {
+            "prompt": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt.",
+            "text": "Wrote five chapters to chapters.vtt.",
+            "reply": "Wrote five chapters to chapters.vtt.",
+            "stopReason": "end_turn",
+            "events": [
+              {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/prompt",
+                "params": {
+                  "sessionId": "E0F8",
+                  "prompt": [
+                    {
+                      "type": "text",
+                      "text": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+                    }
+                  ]
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "read takes.csv",
+                    "title": "read takes.csv",
+                    "kind": "read",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/takes.csv"
+                      }
+                    ],
+                    "rawOutput": {
+                      "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "edit chapters.vtt",
+                    "title": "edit chapters.vtt",
+                    "kind": "edit",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/chapters.vtt"
+                      }
+                    ],
+                    "rawOutput": {
+                      "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "read chapters.vtt",
+                    "title": "read chapters.vtt",
+                    "kind": "read",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/chapters.vtt"
+                      }
+                    ],
+                    "rawOutput": {
+                      "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "messageId": "final",
+                    "content": {
+                      "type": "text",
+                      "text": "Wrote five chapters to chapters.vtt."
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": {
+                  "stopReason": "end_turn"
+                }
+              }
+            ],
+            "calls": [
+              {
+                "id": "read takes.csv",
+                "title": "read takes.csv",
+                "kind": "read",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/takes.csv"
+                ],
+                "input": null,
+                "output": {
+                  "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+                },
+                "lines": [
+                  6
+                ]
+              },
+              {
+                "id": "edit chapters.vtt",
+                "title": "edit chapters.vtt",
+                "kind": "edit",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/chapters.vtt"
+                ],
+                "input": null,
+                "output": {
+                  "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+                },
+                "lines": [
+                  7
+                ]
+              },
+              {
+                "id": "read chapters.vtt",
+                "title": "read chapters.vtt",
+                "kind": "read",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/chapters.vtt"
+                ],
+                "input": null,
+                "output": {
+                  "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+                },
+                "lines": [
+                  8
+                ]
+              }
+            ]
+          }
+        ],
+        "reply": "Wrote five chapters to chapters.vtt.",
+        "calls": [
+          {
+            "id": "read takes.csv",
+            "title": "read takes.csv",
+            "kind": "read",
+            "status": "completed",
+            "paths": [
+              "<workspace>/takes.csv"
+            ],
+            "input": null,
+            "output": {
+              "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+            },
+            "lines": [
+              6
+            ]
+          },
+          {
+            "id": "edit chapters.vtt",
+            "title": "edit chapters.vtt",
+            "kind": "edit",
+            "status": "completed",
+            "paths": [
+              "<workspace>/chapters.vtt"
+            ],
+            "input": null,
+            "output": {
+              "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+            },
+            "lines": [
+              7
+            ]
+          },
+          {
+            "id": "read chapters.vtt",
+            "title": "read chapters.vtt",
+            "kind": "read",
+            "status": "completed",
+            "paths": [
+              "<workspace>/chapters.vtt"
+            ],
+            "input": null,
+            "output": {
+              "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+            },
+            "lines": [
+              8
+            ]
+          }
+        ],
+        "events": [
+          {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "initialize",
+            "params": {
+              "protocolVersion": 1,
+              "clientCapabilities": {
+                "fs": {
+                  "readTextFile": true,
+                  "writeTextFile": true
+                },
+                "terminal": true
+              },
+              "clientInfo": {
+                "name": "acpx",
+                "version": "0.23.0"
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "result": {
+              "protocolVersion": 1,
+              "agentCapabilities": {},
+              "authMethods": []
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {
+              "cwd": "<workspace>",
+              "mcpServers": [],
+              "_meta": {
+                "claudeCode": {
+                  "options": {
+                    "model": "scripted"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+              "sessionId": "E0F8",
+              "models": {
+                "currentModelId": "scripted",
+                "availableModels": [
+                  {
+                    "modelId": "scripted",
+                    "name": "Scripted"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "session/prompt",
+            "params": {
+              "sessionId": "E0F8",
+              "prompt": [
+                {
+                  "type": "text",
+                  "text": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+                }
+              ]
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "read takes.csv",
+                "title": "read takes.csv",
+                "kind": "read",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/takes.csv"
+                  }
+                ],
+                "rawOutput": {
+                  "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "edit chapters.vtt",
+                "title": "edit chapters.vtt",
+                "kind": "edit",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/chapters.vtt"
+                  }
+                ],
+                "rawOutput": {
+                  "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "read chapters.vtt",
+                "title": "read chapters.vtt",
+                "kind": "read",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/chapters.vtt"
+                  }
+                ],
+                "rawOutput": {
+                  "content": "WEBVTT\n\n00:00,000 --> 00:57,592\nPlatform hum\n\n00:57,592 --> 02:03,083\nTicket gate\n\n02:03,083 --> 02:55,668\nBrake hiss\n\n02:55,668 --> 02:58,533\nSignal bell\n\n02:58,533 --> 03:59,081\nNight train\n"
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "final",
+                "content": {
+                  "type": "text",
+                  "text": "Wrote five chapters to chapters.vtt."
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+              "stopReason": "end_turn"
+            }
+          }
+        ],
+        "activity": {
+          "observations": [],
+          "coverage": []
+        },
+        "activation": "not_applicable",
+        "confirmedModel": "scripted",
+        "workspace": {
+          "entries": [
+            {
+              "path": "chapters.vtt",
+              "kind": "file",
+              "digest": "03eb1490ffa55e1a3db2b1dfc8cbf12328890233b0cce3a2f567f63008e2d168",
+              "executable": false
+            },
+            {
+              "path": "takes.csv",
+              "kind": "file",
+              "digest": "d6404e81f7db946555680145359f0e7bb967901b399924a94fadd9bd509fd48f",
+              "executable": false
+            }
+          ],
+          "bodies": {
+            "chapters.vtt": "V0VCVlRUCgowMDowMCwwMDAgLS0+IDAwOjU3LDU5MgpQbGF0Zm9ybSBodW0KCjAwOjU3LDU5MiAtLT4gMDI6MDMsMDgzClRpY2tldCBnYXRlCgowMjowMywwODMgLS0+IDAyOjU1LDY2OApCcmFrZSBoaXNzCgowMjo1NSw2NjggLS0+IDAyOjU4LDUzMwpTaWduYWwgYmVsbAoKMDI6NTgsNTMzIC0tPiAwMzo1OSwwODEKTmlnaHQgdHJhaW4K",
+            "takes.csv": "dGl0bGUsbXMKUGxhdGZvcm0gaHVtLDU3NTkyClRpY2tldCBnYXRlLDY1NDkxCkJyYWtlIGhpc3MsNTI1ODUKU2lnbmFsIGJlbGwsMjg2NQpOaWdodCB0cmFpbiw2MDU0OAo="
+          }
+        },
+        "usage": {
+          "durationMs": {
+            "value": 1310,
+            "unit": "ms",
+            "source": "performance.now"
+          },
+          "toolCalls": {
+            "value": 3,
+            "unit": "calls",
+            "source": "tool_call"
+          },
+          "inputTokens": {
+            "value": null,
+            "unit": "tokens",
+            "source": null
+          },
+          "outputTokens": {
+            "value": null,
+            "unit": "tokens",
+            "source": null
+          },
+          "peakContextTokens": {
+            "value": null,
+            "unit": "tokens",
+            "source": null
+          },
+          "cost": {
+            "value": null,
+            "unit": "unknown",
+            "source": null
+          }
+        },
+        "metadata": {
+          "sessionStrategy": "adapter-default",
+          "protocolVersion": 1,
+          "promptsStarted": 1
+        }
+      },
+      "integrity": "5352f188444b45b857971cb9c10e21de62a4752d3a56ddf6a5efb4b3bc0ddb5a"
+    },
+    {
+      "version": 3,
+      "id": "21b898f5-b592-4626-a45b-4009f2cf200a",
+      "trialId": "chapters.acp-evals.mjs#chapters:reel:discovery:1",
+      "key": "c74248f3b48fe1208d2a4f30c491caf9f16cec0441a32a87d9f96e5837efdb0a",
+      "attempt": 1,
+      "suite": "chapters.acp-evals.mjs",
+      "scenario": {
+        "id": "chapters",
+        "prompt": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+      },
+      "prompts": [
+        "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+      ],
+      "condition": "discovery",
+      "repeat": 1,
+      "agent": {
+        "id": "reel",
+        "harness": "local",
+        "model": "scripted",
+        "settings": {}
+      },
+      "original": {
+        "entries": [
+          {
+            "path": ".agents",
+            "kind": "directory"
+          },
+          {
+            "path": ".agents/skills",
+            "kind": "directory"
+          },
+          {
+            "path": ".agents/skills/chapters",
+            "kind": "directory"
+          },
+          {
+            "path": ".agents/skills/chapters/SKILL.md",
+            "kind": "file",
+            "digest": "9b66b76c4b3b34191214eef8acae5d18db330737cf1c1d814c86a03fbcb74754",
+            "executable": false
+          },
+          {
+            "path": "takes.csv",
+            "kind": "file",
+            "digest": "d6404e81f7db946555680145359f0e7bb967901b399924a94fadd9bd509fd48f",
+            "executable": false
+          }
+        ],
+        "bodies": {
+          "takes.csv": "dGl0bGUsbXMKUGxhdGZvcm0gaHVtLDU3NTkyClRpY2tldCBnYXRlLDY1NDkxCkJyYWtlIGhpc3MsNTI1ODUKU2lnbmFsIGJlbGwsMjg2NQpOaWdodCB0cmFpbiw2MDU0OAo=",
+          ".agents/skills/chapters/SKILL.md": "LS0tCm5hbWU6IGNoYXB0ZXJzCmRlc2NyaXB0aW9uOiBUdXJuIGEgbGlzdCBvZiBhdWRpbyB0YWtlcyBpbnRvIFdlYlZUVCBjaGFwdGVycy4Kd2hlbl90b191c2U6ID4tCiAgVXNlIGZvciBjaGFwdGVyIGZpbGVzIGZyb20gdGFrZSBsZW5ndGhzLiBTa2lwIGEgcmVxdWVzdCBmb3IgdGhlIHRvdGFsIGR1cmF0aW9uIGFsb25lLgotLS0KClJlYWQgdGhlIHRha2VzIGluIG9yZGVyLiBLZWVwIHRoZSBzb3VyY2UgZmlsZSB1bmNoYW5nZWQuClN0YXJ0IHRoZSBmaXJzdCBjaGFwdGVyIGF0IHplcm8uIEFkZCBlYWNoIGxlbmd0aCBpbiBtaWxsaXNlY29uZHMgdG8gZ2V0IHRoZSBuZXh0IGN1dC4KClN0YXJ0IHRoZSBvdXRwdXQgd2l0aCBgV0VCVlRUYCBhbmQgYSBibGFuayBsaW5lLiBXcml0ZSBlYWNoIHRpbWUgcmFuZ2UgYXMKYE1NOlNTLm1tbSAtLT4gTU06U1MubW1tYC4gVXNlIGEgcGVyaW9kIGJlZm9yZSBtaWxsaXNlY29uZHMuClB1dCB0aGUgdGFrZSB0aXRsZSBvbiB0aGUgbmV4dCBsaW5lLiBMZWF2ZSBhIGJsYW5rIGxpbmUgYmV0d2VlbiBjaGFwdGVycy4K"
+        }
+      },
+      "skillRoot": ".agents/skills/chapters",
+      "instructionRevision": "d4d339e714ef164d2881f7ddfcec58ee084cb3153f254d985e721c2c4217529f",
+      "evidence": {
+        "turns": [
+          {
+            "prompt": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt.",
+            "text": "Wrote five chapters to chapters.vtt.",
+            "reply": "Wrote five chapters to chapters.vtt.",
+            "stopReason": "end_turn",
+            "events": [
+              {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/prompt",
+                "params": {
+                  "sessionId": "E0F8",
+                  "prompt": [
+                    {
+                      "type": "text",
+                      "text": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+                    }
+                  ]
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "search .agents/skills",
+                    "title": "search .agents/skills",
+                    "kind": "search",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/.agents/skills"
+                      }
+                    ],
+                    "rawOutput": [
+                      "chapters"
+                    ]
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "read .agents/skills/chapters/SKILL.md",
+                    "title": "read .agents/skills/chapters/SKILL.md",
+                    "kind": "read",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/.agents/skills/chapters/SKILL.md"
+                      }
+                    ],
+                    "rawOutput": {
+                      "content": "---\nname: chapters\ndescription: Turn a list of audio takes into WebVTT chapters.\nwhen_to_use: >-\n  Use for chapter files from take lengths. Skip a request for the total duration alone.\n---\n\nRead the takes in order. Keep the source file unchanged.\nStart the first chapter at zero. Add each length in milliseconds to get the next cut.\n\nStart the output with `WEBVTT` and a blank line. Write each time range as\n`MM:SS.mmm --> MM:SS.mmm`. Use a period before milliseconds.\nPut the take title on the next line. Leave a blank line between chapters.\n"
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "read takes.csv",
+                    "title": "read takes.csv",
+                    "kind": "read",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/takes.csv"
+                      }
+                    ],
+                    "rawOutput": {
+                      "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "edit chapters.vtt",
+                    "title": "edit chapters.vtt",
+                    "kind": "edit",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/chapters.vtt"
+                      }
+                    ],
+                    "rawOutput": {
+                      "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "read chapters.vtt",
+                    "title": "read chapters.vtt",
+                    "kind": "read",
+                    "status": "completed",
+                    "locations": [
+                      {
+                        "path": "<workspace>/chapters.vtt"
+                      }
+                    ],
+                    "rawOutput": {
+                      "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                  "sessionId": "E0F8",
+                  "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "messageId": "final",
+                    "content": {
+                      "type": "text",
+                      "text": "Wrote five chapters to chapters.vtt."
+                    }
+                  }
+                }
+              },
+              {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": {
+                  "stopReason": "end_turn"
+                }
+              }
+            ],
+            "calls": [
+              {
+                "id": "search .agents/skills",
+                "title": "search .agents/skills",
+                "kind": "search",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/.agents/skills"
+                ],
+                "input": null,
+                "output": [
+                  "chapters"
+                ],
+                "lines": [
+                  6
+                ]
+              },
+              {
+                "id": "read .agents/skills/chapters/SKILL.md",
+                "title": "read .agents/skills/chapters/SKILL.md",
+                "kind": "read",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/.agents/skills/chapters/SKILL.md"
+                ],
+                "input": null,
+                "output": {
+                  "content": "---\nname: chapters\ndescription: Turn a list of audio takes into WebVTT chapters.\nwhen_to_use: >-\n  Use for chapter files from take lengths. Skip a request for the total duration alone.\n---\n\nRead the takes in order. Keep the source file unchanged.\nStart the first chapter at zero. Add each length in milliseconds to get the next cut.\n\nStart the output with `WEBVTT` and a blank line. Write each time range as\n`MM:SS.mmm --> MM:SS.mmm`. Use a period before milliseconds.\nPut the take title on the next line. Leave a blank line between chapters.\n"
+                },
+                "lines": [
+                  7
+                ]
+              },
+              {
+                "id": "read takes.csv",
+                "title": "read takes.csv",
+                "kind": "read",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/takes.csv"
+                ],
+                "input": null,
+                "output": {
+                  "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+                },
+                "lines": [
+                  8
+                ]
+              },
+              {
+                "id": "edit chapters.vtt",
+                "title": "edit chapters.vtt",
+                "kind": "edit",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/chapters.vtt"
+                ],
+                "input": null,
+                "output": {
+                  "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+                },
+                "lines": [
+                  9
+                ]
+              },
+              {
+                "id": "read chapters.vtt",
+                "title": "read chapters.vtt",
+                "kind": "read",
+                "status": "completed",
+                "paths": [
+                  "<workspace>/chapters.vtt"
+                ],
+                "input": null,
+                "output": {
+                  "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+                },
+                "lines": [
+                  10
+                ]
+              }
+            ]
+          }
+        ],
+        "reply": "Wrote five chapters to chapters.vtt.",
+        "calls": [
+          {
+            "id": "search .agents/skills",
+            "title": "search .agents/skills",
+            "kind": "search",
+            "status": "completed",
+            "paths": [
+              "<workspace>/.agents/skills"
+            ],
+            "input": null,
+            "output": [
+              "chapters"
+            ],
+            "lines": [
+              6
+            ]
+          },
+          {
+            "id": "read .agents/skills/chapters/SKILL.md",
+            "title": "read .agents/skills/chapters/SKILL.md",
+            "kind": "read",
+            "status": "completed",
+            "paths": [
+              "<workspace>/.agents/skills/chapters/SKILL.md"
+            ],
+            "input": null,
+            "output": {
+              "content": "---\nname: chapters\ndescription: Turn a list of audio takes into WebVTT chapters.\nwhen_to_use: >-\n  Use for chapter files from take lengths. Skip a request for the total duration alone.\n---\n\nRead the takes in order. Keep the source file unchanged.\nStart the first chapter at zero. Add each length in milliseconds to get the next cut.\n\nStart the output with `WEBVTT` and a blank line. Write each time range as\n`MM:SS.mmm --> MM:SS.mmm`. Use a period before milliseconds.\nPut the take title on the next line. Leave a blank line between chapters.\n"
+            },
+            "lines": [
+              7
+            ]
+          },
+          {
+            "id": "read takes.csv",
+            "title": "read takes.csv",
+            "kind": "read",
+            "status": "completed",
+            "paths": [
+              "<workspace>/takes.csv"
+            ],
+            "input": null,
+            "output": {
+              "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+            },
+            "lines": [
+              8
+            ]
+          },
+          {
+            "id": "edit chapters.vtt",
+            "title": "edit chapters.vtt",
+            "kind": "edit",
+            "status": "completed",
+            "paths": [
+              "<workspace>/chapters.vtt"
+            ],
+            "input": null,
+            "output": {
+              "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+            },
+            "lines": [
+              9
+            ]
+          },
+          {
+            "id": "read chapters.vtt",
+            "title": "read chapters.vtt",
+            "kind": "read",
+            "status": "completed",
+            "paths": [
+              "<workspace>/chapters.vtt"
+            ],
+            "input": null,
+            "output": {
+              "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+            },
+            "lines": [
+              10
+            ]
+          }
+        ],
+        "events": [
+          {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "initialize",
+            "params": {
+              "protocolVersion": 1,
+              "clientCapabilities": {
+                "fs": {
+                  "readTextFile": true,
+                  "writeTextFile": true
+                },
+                "terminal": true
+              },
+              "clientInfo": {
+                "name": "acpx",
+                "version": "0.23.0"
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 0,
+            "result": {
+              "protocolVersion": 1,
+              "agentCapabilities": {},
+              "authMethods": []
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {
+              "cwd": "<workspace>",
+              "mcpServers": [],
+              "_meta": {
+                "claudeCode": {
+                  "options": {
+                    "model": "scripted"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+              "sessionId": "E0F8",
+              "models": {
+                "currentModelId": "scripted",
+                "availableModels": [
+                  {
+                    "modelId": "scripted",
+                    "name": "Scripted"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "session/prompt",
+            "params": {
+              "sessionId": "E0F8",
+              "prompt": [
+                {
+                  "type": "text",
+                  "text": "Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt."
+                }
+              ]
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "search .agents/skills",
+                "title": "search .agents/skills",
+                "kind": "search",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/.agents/skills"
+                  }
+                ],
+                "rawOutput": [
+                  "chapters"
+                ]
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "read .agents/skills/chapters/SKILL.md",
+                "title": "read .agents/skills/chapters/SKILL.md",
+                "kind": "read",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/.agents/skills/chapters/SKILL.md"
+                  }
+                ],
+                "rawOutput": {
+                  "content": "---\nname: chapters\ndescription: Turn a list of audio takes into WebVTT chapters.\nwhen_to_use: >-\n  Use for chapter files from take lengths. Skip a request for the total duration alone.\n---\n\nRead the takes in order. Keep the source file unchanged.\nStart the first chapter at zero. Add each length in milliseconds to get the next cut.\n\nStart the output with `WEBVTT` and a blank line. Write each time range as\n`MM:SS.mmm --> MM:SS.mmm`. Use a period before milliseconds.\nPut the take title on the next line. Leave a blank line between chapters.\n"
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "read takes.csv",
+                "title": "read takes.csv",
+                "kind": "read",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/takes.csv"
+                  }
+                ],
+                "rawOutput": {
+                  "content": "title,ms\nPlatform hum,57592\nTicket gate,65491\nBrake hiss,52585\nSignal bell,2865\nNight train,60548\n"
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "edit chapters.vtt",
+                "title": "edit chapters.vtt",
+                "kind": "edit",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/chapters.vtt"
+                  }
+                ],
+                "rawOutput": {
+                  "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "read chapters.vtt",
+                "title": "read chapters.vtt",
+                "kind": "read",
+                "status": "completed",
+                "locations": [
+                  {
+                    "path": "<workspace>/chapters.vtt"
+                  }
+                ],
+                "rawOutput": {
+                  "content": "WEBVTT\n\n00:00.000 --> 00:57.592\nPlatform hum\n\n00:57.592 --> 02:03.083\nTicket gate\n\n02:03.083 --> 02:55.668\nBrake hiss\n\n02:55.668 --> 02:58.533\nSignal bell\n\n02:58.533 --> 03:59.081\nNight train\n"
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+              "sessionId": "E0F8",
+              "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "messageId": "final",
+                "content": {
+                  "type": "text",
+                  "text": "Wrote five chapters to chapters.vtt."
+                }
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+              "stopReason": "end_turn"
+            }
+          }
+        ],
+        "activity": {
+          "observations": [
+            {
+              "action": "read",
+              "path": "SKILL.md",
+              "turn": 1,
+              "callId": "read .agents/skills/chapters/SKILL.md",
+              "lines": [
+                7
+              ],
+              "outcome": "succeeded",
+              "exitCode": null
+            }
+          ],
+          "coverage": [
+            {
+              "action": "read",
+              "path": "SKILL.md",
+              "turn": 1,
+              "complete": false
+            }
+          ]
+        },
+        "activation": "observed",
+        "confirmedModel": "scripted",
+        "workspace": {
+          "entries": [
+            {
+              "path": ".agents",
+              "kind": "directory"
+            },
+            {
+              "path": ".agents/skills",
+              "kind": "directory"
+            },
+            {
+              "path": ".agents/skills/chapters",
+              "kind": "directory"
+            },
+            {
+              "path": ".agents/skills/chapters/SKILL.md",
+              "kind": "file",
+              "digest": "9b66b76c4b3b34191214eef8acae5d18db330737cf1c1d814c86a03fbcb74754",
+              "executable": false
+            },
+            {
+              "path": "chapters.vtt",
+              "kind": "file",
+              "digest": "6c0a2f2879ead0576b0fb75a8a571ea515409bd616f11d8952b9a6111ff72a4b",
+              "executable": false
+            },
+            {
+              "path": "takes.csv",
+              "kind": "file",
+              "digest": "d6404e81f7db946555680145359f0e7bb967901b399924a94fadd9bd509fd48f",
+              "executable": false
+            }
+          ],
+          "bodies": {
+            ".agents/skills/chapters/SKILL.md": "LS0tCm5hbWU6IGNoYXB0ZXJzCmRlc2NyaXB0aW9uOiBUdXJuIGEgbGlzdCBvZiBhdWRpbyB0YWtlcyBpbnRvIFdlYlZUVCBjaGFwdGVycy4Kd2hlbl90b191c2U6ID4tCiAgVXNlIGZvciBjaGFwdGVyIGZpbGVzIGZyb20gdGFrZSBsZW5ndGhzLiBTa2lwIGEgcmVxdWVzdCBmb3IgdGhlIHRvdGFsIGR1cmF0aW9uIGFsb25lLgotLS0KClJlYWQgdGhlIHRha2VzIGluIG9yZGVyLiBLZWVwIHRoZSBzb3VyY2UgZmlsZSB1bmNoYW5nZWQuClN0YXJ0IHRoZSBmaXJzdCBjaGFwdGVyIGF0IHplcm8uIEFkZCBlYWNoIGxlbmd0aCBpbiBtaWxsaXNlY29uZHMgdG8gZ2V0IHRoZSBuZXh0IGN1dC4KClN0YXJ0IHRoZSBvdXRwdXQgd2l0aCBgV0VCVlRUYCBhbmQgYSBibGFuayBsaW5lLiBXcml0ZSBlYWNoIHRpbWUgcmFuZ2UgYXMKYE1NOlNTLm1tbSAtLT4gTU06U1MubW1tYC4gVXNlIGEgcGVyaW9kIGJlZm9yZSBtaWxsaXNlY29uZHMuClB1dCB0aGUgdGFrZSB0aXRsZSBvbiB0aGUgbmV4dCBsaW5lLiBMZWF2ZSBhIGJsYW5rIGxpbmUgYmV0d2VlbiBjaGFwdGVycy4K",
+            "chapters.vtt": "V0VCVlRUCgowMDowMC4wMDAgLS0+IDAwOjU3LjU5MgpQbGF0Zm9ybSBodW0KCjAwOjU3LjU5MiAtLT4gMDI6MDMuMDgzClRpY2tldCBnYXRlCgowMjowMy4wODMgLS0+IDAyOjU1LjY2OApCcmFrZSBoaXNzCgowMjo1NS42NjggLS0+IDAyOjU4LjUzMwpTaWduYWwgYmVsbAoKMDI6NTguNTMzIC0tPiAwMzo1OS4wODEKTmlnaHQgdHJhaW4K",
+            "takes.csv": "dGl0bGUsbXMKUGxhdGZvcm0gaHVtLDU3NTkyClRpY2tldCBnYXRlLDY1NDkxCkJyYWtlIGhpc3MsNTI1ODUKU2lnbmFsIGJlbGwsMjg2NQpOaWdodCB0cmFpbiw2MDU0OAo="
+          }
+        },
+        "usage": {
+          "durationMs": {
+            "value": 1300,
+            "unit": "ms",
+            "source": "performance.now"
+          },
+          "toolCalls": {
+            "value": 5,
+            "unit": "calls",
+            "source": "tool_call"
+          },
+          "inputTokens": {
+            "value": null,
+            "unit": "tokens",
+            "source": null
+          },
+          "outputTokens": {
+            "value": null,
+            "unit": "tokens",
+            "source": null
+          },
+          "peakContextTokens": {
+            "value": null,
+            "unit": "tokens",
+            "source": null
+          },
+          "cost": {
+            "value": null,
+            "unit": "unknown",
+            "source": null
+          }
+        },
+        "metadata": {
+          "sessionStrategy": "adapter-default",
+          "protocolVersion": 1,
+          "promptsStarted": 1
+        }
+      },
+      "integrity": "87f62ba72b561b02e32c26b76955e2cf78d5d5bef649950af25f7c4559990f3d"
+    }
+  ],
+  "attempts": [
+    {
+      "id": "9d23dd3d-a64e-48a1-a793-6b4203715bb5",
+      "trialId": "chapters.acp-evals.mjs#chapters:reel:absent:1",
+      "key": "72196a40c3beefa26e0432f06bdaf9e0d6e8591edf0ad68102656e7dfaa48fc9",
+      "attempt": 1,
+      "status": "complete",
+      "selected": true,
+      "usage": {
+        "durationMs": {
+          "value": 1310,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "toolCalls": {
+          "value": 3,
+          "unit": "calls",
+          "source": "tool_call"
+        },
+        "inputTokens": {
+          "value": null,
+          "unit": "tokens",
+          "source": null
+        },
+        "outputTokens": {
+          "value": null,
+          "unit": "tokens",
+          "source": null
+        },
+        "peakContextTokens": {
+          "value": null,
+          "unit": "tokens",
+          "source": null
+        },
+        "cost": {
+          "value": null,
+          "unit": "unknown",
+          "source": null
+        }
+      },
+      "metadata": {
+        "sessionStrategy": "adapter-default",
+        "protocolVersion": 1,
+        "promptsStarted": 1
+      }
+    },
+    {
+      "id": "21b898f5-b592-4626-a45b-4009f2cf200a",
+      "trialId": "chapters.acp-evals.mjs#chapters:reel:discovery:1",
+      "key": "c74248f3b48fe1208d2a4f30c491caf9f16cec0441a32a87d9f96e5837efdb0a",
+      "attempt": 1,
+      "status": "complete",
+      "selected": true,
+      "usage": {
+        "durationMs": {
+          "value": 1300,
+          "unit": "ms",
+          "source": "performance.now"
+        },
+        "toolCalls": {
+          "value": 5,
+          "unit": "calls",
+          "source": "tool_call"
+        },
+        "inputTokens": {
+          "value": null,
+          "unit": "tokens",
+          "source": null
+        },
+        "outputTokens": {
+          "value": null,
+          "unit": "tokens",
+          "source": null
+        },
+        "peakContextTokens": {
+          "value": null,
+          "unit": "tokens",
+          "source": null
+        },
+        "cost": {
+          "value": null,
+          "unit": "unknown",
+          "source": null
+        }
+      },
+      "metadata": {
+        "sessionStrategy": "adapter-default",
+        "protocolVersion": 1,
+        "promptsStarted": 1
+      }
+    }
+  ],
+  "grades": [
+    {
+      "recordingId": "9d23dd3d-a64e-48a1-a793-6b4203715bb5",
+      "grade": {
+        "id": "7bfdc317-2255-42ca-a7c1-48f2dc8b2bdf",
+        "status": "failed",
+        "scores": [
+          {
+            "id": "unchanged:takes.csv",
+            "label": "takes.csv is unchanged",
+            "policy": {
+              "id": "unchanged:takes.csv"
+            },
+            "status": "passed"
+          },
+          {
+            "id": "WebVTT header",
+            "label": "WebVTT header",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "status": "passed"
+          },
+          {
+            "id": "five titles in order",
+            "label": "five titles in order",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "actual": [
+              "Platform hum",
+              "Ticket gate",
+              "Brake hiss",
+              "Signal bell",
+              "Night train"
+            ],
+            "expected": [
+              "Platform hum",
+              "Ticket gate",
+              "Brake hiss",
+              "Signal bell",
+              "Night train"
+            ],
+            "status": "passed"
+          },
+          {
+            "id": "cue times match the takes",
+            "label": "cue times match the takes",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "actual": [
+              "00:00.000 --> 00:57.592",
+              "00:57.592 --> 02:03.083",
+              "02:03.083 --> 02:55.668",
+              "02:55.668 --> 02:58.533",
+              "02:58.533 --> 03:59.081"
+            ],
+            "expected": [
+              "00:00.000 --> 00:57.592",
+              "00:57.592 --> 02:03.083",
+              "02:03.083 --> 02:55.668",
+              "02:55.668 --> 02:58.533",
+              "02:58.533 --> 03:59.081"
+            ],
+            "status": "passed"
+          },
+          {
+            "id": "WebVTT timestamps",
+            "label": "WebVTT timestamps",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "actual": "03:59,081",
+            "expected": "03:59.081",
+            "status": "failed"
+          }
+        ],
+        "verifiers": []
+      },
+      "integrity": "12e976d613bd2bc405a6defabf11808dfaf76db37a6f59b366e5e85798b9c463"
+    },
+    {
+      "recordingId": "21b898f5-b592-4626-a45b-4009f2cf200a",
+      "grade": {
+        "id": "1642f14f-6319-43e6-b1e5-6cfa726236d5",
+        "status": "passed",
+        "scores": [
+          {
+            "id": "unchanged:takes.csv",
+            "label": "takes.csv is unchanged",
+            "policy": {
+              "id": "unchanged:takes.csv"
+            },
+            "status": "passed"
+          },
+          {
+            "id": "WebVTT header",
+            "label": "WebVTT header",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "status": "passed"
+          },
+          {
+            "id": "five titles in order",
+            "label": "five titles in order",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "actual": [
+              "Platform hum",
+              "Ticket gate",
+              "Brake hiss",
+              "Signal bell",
+              "Night train"
+            ],
+            "expected": [
+              "Platform hum",
+              "Ticket gate",
+              "Brake hiss",
+              "Signal bell",
+              "Night train"
+            ],
+            "status": "passed"
+          },
+          {
+            "id": "cue times match the takes",
+            "label": "cue times match the takes",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "actual": [
+              "00:00.000 --> 00:57.592",
+              "00:57.592 --> 02:03.083",
+              "02:03.083 --> 02:55.668",
+              "02:55.668 --> 02:58.533",
+              "02:58.533 --> 03:59.081"
+            ],
+            "expected": [
+              "00:00.000 --> 00:57.592",
+              "00:57.592 --> 02:03.083",
+              "02:03.083 --> 02:55.668",
+              "02:55.668 --> 02:58.533",
+              "02:58.533 --> 03:59.081"
+            ],
+            "status": "passed"
+          },
+          {
+            "id": "WebVTT timestamps",
+            "label": "WebVTT timestamps",
+            "policy": {
+              "file": "chapters.vtt"
+            },
+            "actual": "03:59.081",
+            "expected": "MM:SS.mmm",
+            "status": "passed"
+          }
+        ],
+        "verifiers": []
+      },
+      "integrity": "2b8c0223ded6beee1e0f3ae8e212b4e08b716bd64d9c4dcb8c0db42a0fa9b68f"
+    }
+  ],
+  "receipts": [],
+  "omissions": [],
+  "integrity": "37c32fa3024b73c6f975540357f74319a9e49785393633073f82fa6eb2726cdd"
+}

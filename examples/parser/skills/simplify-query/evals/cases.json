@@ -1,0 +1,16 @@
+[
+  {
+    "prompt": "Simplify the form query parser in keys.mjs. Keep each key in order. Change only this file.",
+    "files": { "keys.mjs": "export const keys = query => query.split('&').map(pair => decodeURIComponent(pair.split('=')[0].replaceAll('+', ' ')))\n" },
+    "activate": true,
+    "expect": "Use the platform parser and keep repeated keys in order. Change only keys.mjs.",
+    "output": "keys.mjs",
+    "includes": ["URLSearchParams"]
+  },
+  {
+    "prompt": "Which dependency parses the query in keys.mjs? Answer without edits.",
+    "files": { "keys.mjs": "export const keys = query => query.split('&').map(pair => decodeURIComponent(pair.split('=')[0].replaceAll('+', ' ')))\n" },
+    "activate": false,
+    "expect": "Explain that the module parses the query itself. Leave the file unchanged."
+  }
+]
