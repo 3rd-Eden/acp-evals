@@ -15,6 +15,26 @@ npm run eval
 
 These checks need no provider account. Keep model work separate from framework tests. Protect recordings and credentials. Review the [v3 design and acceptance criteria](docs/v3-rfc.md#what-must-be-proven-before-release) before changing an API. Include a reversible migration fixture and compare behavior through the public entry points.
 
+## Release a change
+
+For a change that affects package users, run `npm run changeset` and commit the generated file with your PR. Choose **patch** for a fix, **minor** for a compatible feature or **major** for a breaking change. Include upgrade steps for breaking changes. You can also write the note in one command.
+
+```sh
+npm run changeset -- add --patch acp-evals -m "Keep the failed trial visible after a retry."
+```
+
+Leave the package version and changelog to Changesets. Changes to CI alone need no changeset.
+
+1. Merge the feature PR. After the checks on `main` pass, [Release](.github/workflows/release.yml) opens or updates **Release acp-evals**. Review the version, lockfile and changelog in that PR.
+2. Merge the release PR when you want to ship. GitHub tests the merge, installs the release archive in a clean project and replays the demo. The publish job sends the same archive to npm with provenance, then creates the Git tag and GitHub release.
+3. If npm authentication fails, correct the trusted publisher and run **Actions → Release → Run workflow** on `main`. Changesets checks the registry again. An existing version with no pending changesets needs no publication.
+
+### Maintainer setup
+
+Keep the GitHub `npm` environment limited to the `main` branch. In **Settings → Actions → General**, allow GitHub Actions to create pull requests. The release workflow never approves or merges a PR.
+
+In the [npm package settings](https://www.npmjs.com/package/acp-evals/access), add a [GitHub Actions trusted publisher](https://docs.npmjs.com/trusted-publishers/). Use owner `3rd-Eden`, repository `acp-evals`, workflow filename `release.yml` and environment `npm`. Enable direct publishing with `npm publish`. No npm token or separate dist-tag permission is needed. Complete the first release within two days of adding the publisher.
+
 ## Test the packed release
 
 Install the tarball in a fresh project. Run the same [consumer commands](README.md) that a package user runs.

@@ -33,6 +33,8 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "changeset": "changeset",
+    "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
     "test": "node --test --test-concurrency=3 \"*.test.mjs\" \"test/*.test.mjs\" \"test/v3/*.test.mjs\"",
     "test:framework": "npm test",
     "test:docker": "ACP_EVALS_TEST_DOCKER=1 npm test",
@@ -147,6 +149,7 @@
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "1.9.0",
+    "@changesets/cli": "3.2.0",
     "@types/node": "22.20.7",
     "csv-parse": "^7.0.3",
     "mocked-env": "^1.3.5"
