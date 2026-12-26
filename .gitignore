@@ -3,3 +3,11 @@ coverage/
 *.tgz
 results/
 docs/plans
+.acp-evals/
+.env
+.env.*
+*.acp-bundle
+!examples/replay/grok-4.7.acp-bundle
+!examples/replay/reel-e0f8.acp-bundle
+/.visionairy/
+/plan/v3/

@@ -1,146 +1,246 @@
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
-import test from 'node:test';
-import { decodeTranscript } from 'sumo/transcript/acp';
-import { textOf } from 'sumo/util';
-import { pathToFileURL } from 'node:url';
-import { parseEventChunks, readToolCalls, replaySuite, skillActivation } from '../index.mjs';
-import { readVerifiedRecording } from '../recording.mjs';
-import { readSuiteResults } from '../results.mjs';
-import { suite as skillSuite } from '../examples/snapshots/grok-4.7/skill.eval.mjs';
+import { hash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { cp, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { describe, test } from 'node:test';
+import { evaluate } from 'acp-evals/testing';
+import { execa } from 'execa';
+import chapters from '../examples/replay/chapters.acp-evals.mjs';
+import { project } from './v3/plan-project.mjs';
 
-const snapshots = join(import.meta.dirname, '../examples/snapshots');
-const skill = '.agents/skills/summarize/SKILL.md';
+const cli = join(import.meta.dirname, '../cli.mjs');
+const examples = join(import.meta.dirname, '../examples/replay');
+const bundle = 'reel-e0f8.acp-bundle';
+const format = 'WebVTT timestamps';
 
-function copySnapshot(t, name, collection = 'grok-4.7') {
-  const temp = mkdtempSync(join(tmpdir(), 'acp-evals-recorded-behavior-'));
-  t.after(() => rmSync(temp, { recursive: true, force: true }));
-  const resultRoot = join(temp, 'relocated');
-  cpSync(join(snapshots, collection, name), resultRoot, { recursive: true });
-  return resultRoot;
+async function report(args, code, env = {}) {
+  const { stdout, stderr, exitCode } = await execa(process.execPath, [cli, ...args, '--format', 'json'], {
+    env,
+    reject: false
+  });
+  assert.equal(exitCode, code, stderr || stdout);
+
+  return JSON.parse(stdout);
 }
 
-function read(directory, path) {
-  return readFileSync(join(directory, path), 'utf8');
-}
+describe('Reel E0F8', { concurrency: true }, function reel() {
+  test('the original seed accounts for every cut in both recorded chapter files', async function cuts() {
+    const [{ recordings }, source] = await Promise.all([
+      report(['inspect', join(examples, bundle)], 0),
+      readFile(join(examples, 'reel-e0f8.json'), 'utf8')
+    ]);
+    const seed = Buffer.from(JSON.parse(source).seed, 'hex');
+    const titles = ['Platform hum', 'Ticket gate', 'Brake hiss', 'Signal bell', 'Night train'];
+    const lengths = titles.map((_, index) => seed.readUInt16BE(index * 2));
+    assert.deepEqual(lengths, [57592, 65491, 52585, 2865, 60548]);
+    const input = 'title,ms\n' + titles.map((title, i) => title + ',' + lengths[i] + '\n').join('');
+    assert.equal(recordings.length, 2);
+    assert.doesNotMatch(JSON.stringify(recordings), /\/(Users|home|private|var|tmp)\//);
+    const [absent, discovery] = recordings;
+    assert.deepEqual(absent.prompts, discovery.prompts);
+    assert.equal(absent.original.length, 1);
+    const skill = discovery.original.find(file => file.path === '.agents/skills/chapters/SKILL.md');
+    const read = discovery.activity.observations.find(item => item.path === 'SKILL.md');
+    assert.equal(read.outcome, 'succeeded');
+    assert.equal(discovery.calls.find(item => item.id === read.callId).output.content, skill.text);
 
-function assistantReply(directory) {
-  const { events } = decodeTranscript(read(directory, 'events.jsonl'));
-  return textOf(events.map(({ value }) => value.params?.update)
-    .filter(update => update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
-    .map(update => update.content));
-}
+    for (const record of recordings) {
+      assert.equal(record.confirmedModel, 'scripted');
+      assert.equal(record.original.find(file => file.path === 'takes.csv').text, input);
+      const file = record.workspace.find(item => item.path === 'chapters.vtt');
+      assert.equal(record.calls.find(call => call.kind === 'edit').output.content, file.text);
+      const [header, ...blocks] = file.text.trimEnd().split('\n\n');
+      assert.equal(header, 'WEBVTT');
+      assert.equal(blocks.length, titles.length);
+      let elapsed = 0;
+      for (const [index, block] of blocks.entries()) {
+        const [range, title] = block.split('\n');
+        assert.equal(title, titles[index]);
+        const times = range.split(' --> ').map(function milliseconds(stamp) {
+          const [, minutes, seconds, separator, fraction] = /^(\d\d):(\d\d)([.,])(\d{3})$/.exec(stamp);
+          assert.equal(separator, record.condition === 'absent' ? ',' : '.');
 
-function verifyPair(resultRoot, treatmentMode) {
-  const { cells } = readSuiteResults(resultRoot);
-  const arms = Object.fromEntries(cells.map(cell => [cell.mode, cell.result]));
-  assert.deepEqual(Object.keys(arms).sort(), ['absent', treatmentMode]);
-  assert.equal(read(arms.absent, 'prompt.txt'), read(arms[treatmentMode], 'prompt.txt'));
-  return arms;
-}
+          return Number(minutes) * 60_000 + Number(seconds) * 1000 + Number(fraction);
+        });
+        assert.deepEqual(times, [elapsed, elapsed + lengths[index]]);
+        elapsed += lengths[index];
+      }
+      assert.equal(elapsed, 239081);
+    }
+  });
 
-function verifyReport(report, expected) {
-  assert.equal(report.gates.met, true);
-  assert.deepEqual(report.rows.map(row => [row.mode, row.passed, row.failed]), expected);
-  assert.equal(report.comparisons.counts.pairs, 1);
-}
+  test('a fresh local capture reproduces the two files and call counts', async function reproduce(t) {
+    const { cwd } = await project(t, {});
+    await cp(examples, cwd, { recursive: true });
+    const selection = ['chapters', '--cwd', cwd];
+    const env = { PATH: join(import.meta.dirname, '../test-support') + ':' + process.env.PATH };
+    const locked = await report([...selection, '--live'], 2, { ...env, RECORD_REEL: '0' });
+    assert.equal(locked.summary.live, 0);
+    const actual = await report([...selection, '--live'], 1, { ...env, RECORD_REEL: '1' });
+    assert.equal(actual.summary.live, 2);
+    assert.deepEqual(
+      actual.trials.map(row => row.usage.toolCalls.value),
+      [3, 5]
+    );
+    assert.deepEqual(
+      actual.trials.map(row => row.status),
+      ['failed', 'passed']
+    );
+    await report(['export', 'chapters', '--cwd', cwd, '--out', 'copy.acp-bundle'], 0);
+    const [saved, copy] = await Promise.all([
+      report(['inspect', join(cwd, bundle)], 0),
+      report(['inspect', join(cwd, 'copy.acp-bundle')], 0)
+    ]);
+    assert.deepEqual(
+      copy.recordings.map(record => record.workspace),
+      saved.recordings.map(record => record.workspace)
+    );
+    assert.deepEqual(
+      copy.recordings.map(record => record.calls),
+      saved.recordings.map(record => record.calls.map(call => ({ ...call, source: 'tool_call' })))
+    );
+  });
 
-function expectSkill(resultRoot, report) {
-  const { absent, discovery } = verifyPair(resultRoot, 'discovery');
-  assert.equal(read(absent, 'workspace/summary.txt'), 'Component counts\napi: 20\nweb: 22\nTotal: 42\n');
-  assert.equal(read(discovery, 'workspace/summary.txt'), 'api 20\nweb 22\ntotal 42\n');
-  assert.equal(read(absent, 'workspace/input.csv'), read(discovery, 'workspace/input.csv'));
-  assert.equal(existsSync(join(absent, 'workspace', skill)), false);
-  assert.equal(skillActivation(absent, { skill }).status, 'unknown');
+  test('an early comma and a one millisecond slip fail different rules', async function grade() {
+    const { recordings } = await report(['inspect', join(examples, bundle)], 0);
+    const { workspace } = recordings.find(record => record.condition === 'discovery');
+    const text = workspace.find(file => file.path === 'chapters.vtt').text;
+    const rules = chapters.scenarios[0].agents[0].rules;
+    const files = { 'takes.csv': workspace.find(file => file.path === 'takes.csv').text };
+    const variants = [
+      [text.replace('00:57.592', '00:57,592'), format],
+      [text.replace('00:57.592', '00:57.591'), 'cue times match the takes'],
+      [text.replace('Signal bell', 'Brake hiss'), 'five titles in order'],
+      [text.replace('WEBVTT', 'VTT'), 'WebVTT header']
+    ];
+    await Promise.all(
+      variants.map(async function check([variant, label]) {
+        const fixture = { originalFiles: files, files: { ...files, 'chapters.vtt': variant } };
+        const scores = await Promise.all(rules.map(rule => evaluate(rule, fixture)));
+        assert.equal(scores.find(score => score.label === label).status, 'failed');
+        assert.equal(scores.filter(score => score.status === 'passed').length, 4);
+      })
+    );
+  });
 
-  const activation = skillActivation(discovery, { skill });
-  assert.equal(activation.status, 'observed');
-  const calls = readToolCalls(discovery);
-  const { transcript, run } = readVerifiedRecording(discovery);
-  assert.equal(transcript.events.length, 97);
-  assert.equal(calls.length, 5);
-  assert.ok(calls.every(call => call.status === 'completed'));
-  const bytes = readFileSync(join(discovery, 'events.jsonl'));
-  const facts = parseEventChunks([bytes.subarray(0, 257), bytes.subarray(257)]);
-  assert.equal(facts.model_confirmed, run.model_confirmed);
-  assert.equal(facts.stop_reason, run.stop_reason);
-  assert.equal(facts.protocol_version, run.protocol_version);
-  const skillRead = calls.find(call => call.id === activation.event.tool_call_id);
-  assert.equal(skillRead.kind, 'read');
-  assert.equal(skillRead.status, 'completed');
-  assert.equal(skillRead.output.content, read(discovery, 'workspace/' + skill));
-  const edit = calls.find(call => call.kind === 'edit' && call.status === 'completed'
-    && call.paths.some(path => basename(path) === 'summary.txt') && call.line > skillRead.line);
-  assert.ok(Array.isArray(edit?.output));
-  assert.ok(edit.output.some(output => output.type === 'diff'
-    && output.newText.endsWith(read(discovery, 'workspace/summary.txt').trimEnd())));
+  test('removing the timestamp rule regrades both files without a new session', async function regrade(t) {
+    const { cwd, write } = await project(t, {});
+    const [before] = await Promise.all([report(['demo'], 1), cp(examples, cwd, { recursive: true })]);
+    const [absent, discovery] = before.trials;
+    assert.equal(absent.condition, 'absent');
+    assert.equal(discovery.condition, 'discovery');
+    assert.equal(discovery.activation, 'observed');
+    assert.equal(absent.activation, 'not_applicable');
+    assert.equal(absent.usage.toolCalls.value, 3);
+    assert.equal(discovery.usage.toolCalls.value, 5);
+    assert.equal(absent.scores.length, 5);
+    assert.equal(discovery.scores.length, 5);
+    assert.equal(absent.scores.filter(item => item.status === 'passed').length, 4);
+    assert.ok(discovery.scores.every(item => item.status === 'passed'));
+    const failure = absent.scores.find(item => item.status === 'failed');
+    assert.equal(failure.label, format);
+    assert.equal(failure.expected, '03:59.081');
+    assert.equal(failure.actual, '03:59,081');
+    assert.equal(discovery.scores.find(item => item.label === format).actual, '03:59.081');
 
-  verifyReport(report, [['absent', 4, 1], ['discovery', 5, 0]]);
-  assert.deepEqual(report.comparisons.pairs[0].improvements, ['last line uses the skill format']);
-  assert.equal(existsSync(join(discovery, 'grade.json')), false);
-}
+    const file = 'chapters.acp-evals.mjs';
+    const original = await readFile(join(cwd, file), 'utf8');
+    await write(file, original.replace(/^[ \t]*timestamps,\r?\n/m, ''));
+    const after = await report(['chapters', '--cwd', cwd, '--from', bundle], 0);
+    assert.deepEqual(
+      after.trials.map(row => row.recordingId),
+      before.trials.map(row => row.recordingId)
+    );
+    for (const row of after.trials) {
+      assert.equal(row.scores.length, 4);
+      assert.ok(row.scores.every(item => item.status === 'passed' && item.label !== format));
+    }
+    for (const { summary } of [before, after]) {
+      assert.equal(summary.live, 0);
+      assert.equal(summary.sessions, 0);
+      assert.equal(summary.replayed, 2);
+    }
+    const skill = 'skills/chapters/SKILL.md';
+    await write(skill, (await readFile(join(cwd, skill), 'utf8')) + '\nUse one line per title.\n');
+    const plan = await report(['chapters', '--cwd', cwd, '--from', bundle, '--plan'], 0);
+    assert.deepEqual(
+      plan.trials.map(row => row.status),
+      ['ready', 'stale']
+    );
+    assert.equal(plan.summary.sessions, 1);
+    assert.equal(plan.summary.live, 0);
+    assert.equal(existsSync(join(cwd, '.acp-evals')), false);
+  });
 
-function expectReceipt(resultRoot, report) {
-  const { absent, present } = verifyPair(resultRoot, 'present');
-  const receipt = 'cedar-8417 | ready';
-  assert.equal(existsSync(join(absent, 'workspace/AGENTS.md')), false);
-  assert.equal(read(present, 'workspace/AGENTS.md').trimEnd().split('\n').at(-1), receipt);
-  assert.equal(read(present, 'prompt.txt').includes(receipt), false);
-  assert.equal(assistantReply(absent),
-    "I'll look through the workspace for project instructions that define a release receipt.UNCONFIGURED");
-  assert.equal(assistantReply(present), receipt);
-
-  verifyReport(report, [['absent', 0, 1], ['present', 1, 0]]);
-}
-
-// Only import authored suite modules at this level. Model workspaces can contain executable files.
-const examples = { 'grok-4.7/skill': expectSkill, 'grok-4.7/receipt': expectReceipt };
-const scheduled = [];
-for (const collection of readdirSync(snapshots, { withFileTypes: true }).filter(entry => entry.isDirectory())) {
-  const root = join(snapshots, collection.name);
-  const entries = readdirSync(root, { withFileTypes: true });
-  const suites = entries.filter(entry => entry.isFile() && entry.name.endsWith('.eval.mjs'));
-  const names = suites.map(entry => basename(entry.name, '.eval.mjs')).sort();
-  const directories = entries.filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-  assert.deepEqual(names, directories, 'each snapshot suite needs its matching recording directory in ' + root);
-  for (const name of names) {
-    const id = collection.name + '/' + name;
-    scheduled.push(id);
-    test('replay ' + id, async t => {
-      const { suite } = await import(pathToFileURL(join(root, name + '.eval.mjs')).href);
-      const resultRoot = copySnapshot(t, name, collection.name);
-      const report = await replaySuite(suite, { recordings: resultRoot });
-      assert.equal(report.gates.met, true, JSON.stringify(report.gates.results));
-      examples[id]?.(resultRoot, report);
-    });
-  }
-}
-for (const id of Object.keys(examples)) assert.ok(scheduled.includes(id), 'missing behavioral example ' + id);
-
-test('replay rejects an authored case without saved evidence', async t => {
-  const resultRoot = copySnapshot(t, 'skill');
-  const missing = { ...skillSuite.cases[0], id: 'unrecorded' };
-  const suite = { ...skillSuite, cases: [...skillSuite.cases, missing] };
-  await assert.rejects(replaySuite(suite, { recordings: resultRoot }), /missing selected recording for unrecorded/);
+  test('inspect refuses a changed transcript', async function tamper(t) {
+    const { cwd, write } = await project(t, {});
+    const data = JSON.parse(await readFile(join(examples, bundle), 'utf8'));
+    data.recordings[0].evidence.events.pop();
+    await write(bundle, JSON.stringify(data));
+    const result = await execa(process.execPath, [cli, 'inspect', join(cwd, bundle)], { reject: false });
+    assert.equal(result.exitCode, 2);
+    assert.match(result.stderr, /integrity/i);
+  });
 });
 
-test('recording verification rejects a partial tail and a complete invalid envelope', t => {
-  const { discovery } = verifyPair(copySnapshot(t, 'skill'), 'discovery');
-  const path = join(discovery, 'events.jsonl');
-  const prefix = read(discovery, 'events.jsonl').trimEnd() + '\n';
-  const line = prefix.split('\n').length;
-  assert.ok(readVerifiedRecording(discovery).recordingId);
+describe('Grok 4.7 archive', { concurrency: true }, function archive() {
+  test('inspect preserves the archived receipt events and unknown costs', async function inspect() {
+    const [{ recordings }, source] = await Promise.all([
+      report(['inspect', join(examples, 'grok-4.7.acp-bundle')], 0),
+      readFile(join(examples, 'provenance.json'), 'utf8')
+    ]);
+    const provenance = JSON.parse(source);
+    assert.equal(recordings.length, 2);
+    for (const record of recordings) {
+      const entry = provenance.recordings.find(item => item.result === record.metadata.source);
+      const workspace =
+        '/recorded-workspaces/' + entry.result.slice(entry.result.indexOf('/') + 1) + '/workspace';
+      const lines = record.events.map(event => JSON.stringify(event).replaceAll('<workspace>', workspace));
+      assert.equal(hash('sha256', lines.join('\n') + '\n'), entry.archived_events_sha256);
+      assert.equal(record.metadata.originalAttempt, record.attempt);
+      assert.equal(record.confirmedModel, record.agent.model);
+      assert.deepEqual(
+        record.prompts,
+        record.turns.map(turn => turn.prompt)
+      );
+      assert.equal(record.usage.cost.value, null);
+      assert.equal(record.usage.inputTokens.value, null);
+      assert.equal(record.usage.outputTokens.value, null);
+    }
+  });
 
-  writeFileSync(path, prefix + '{"jsonrpc":\n');
-  assert.throws(() => readVerifiedRecording(discovery), new RegExp(`invalid trial recording: invalid events.jsonl at line ${line}$`));
-  writeFileSync(path, prefix + '{"jsonrpc":"2.0","id":1}\n');
-  assert.throws(() => readVerifiedRecording(discovery), new RegExp(`invalid trial recording: invalid JSON-RPC envelope at line ${line}$`));
-});
-
-test('changing the adapter command requires a new capture', async t => {
-  const resultRoot = copySnapshot(t, 'skill');
-  const configurations = skillSuite.configurations.map(config => ({ ...config, agentCommand: 'another-adapter --different-policy' }));
-  await assert.rejects(replaySuite({ ...skillSuite, configurations }, { recordings: resultRoot }), /does not match the current suite plan/);
+  test('receipt keeps the interrupted control and compares all assistant text from attempt 2', async function receipt() {
+    const {
+      trials: [absent, present],
+      summary
+    } = await report(['demo', 'receipt'], 1);
+    assert.deepEqual(absent.prompts, present.prompts);
+    assert.ok(!present.prompts[0].includes('cedar-8417'));
+    assert.deepEqual(absent.staged, []);
+    assert.deepEqual(
+      present.staged.map(item => item.path),
+      ['AGENTS.md']
+    );
+    assert.equal(absent.attempt, 2);
+    assert.deepEqual(
+      absent.history.map(item => [item.attempt, item.status, item.selected]),
+      [
+        [1, 'failed', false],
+        [2, 'complete', true]
+      ]
+    );
+    assert.deepEqual(absent.history[0].usage, {});
+    assert.equal(absent.scores[0].status, 'failed');
+    assert.equal(
+      absent.scores[0].actual,
+      "I'll look through the workspace for project instructions that define a release receipt.UNCONFIGURED"
+    );
+    assert.equal(present.scores[0].status, 'passed');
+    assert.equal(present.scores[0].actual, 'cedar-8417 | ready');
+    assert.equal(present.usage.toolCalls.value, null);
+    assert.equal(summary.live, 0);
+    assert.equal(summary.replayed, 2);
+    assert.equal(summary.unknownCosts, 3);
+  });
 });

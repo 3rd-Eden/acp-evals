@@ -1,0 +1,39 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ['22.13.0', '24.x']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm run check:types
+      - run: npm run eval
+      - name: Install and replay in a clean project
+        run: |
+          archive=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          mkdir "$RUNNER_TEMP/consumer project"
+          cd "$RUNNER_TEMP/consumer project"
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/$archive"
+          node_modules/.bin/acp-evals demo --condition discovery
+      - if: matrix.node == '24.x'
+        run: docker pull node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+      - run: npm test
+        env:
+          ACP_EVALS_TEST_DOCKER: ${{ matrix.node == '24.x' && '1' || '0' }}
+          npm_config_offline: 'true'
