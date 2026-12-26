@@ -1,188 +1,318 @@
-# Reference
+# acp-evals v3 reference
+
+Use Node.js 22.13 or later. Try the passing recording first. The second replay adds the broken WebVTT file and exits 1.
+
+```sh
+npm install -D acp-evals
+npx acp-evals demo --condition discovery
+```
+
+To see both files side by side, run the following command separately.
+
+```sh
+npx acp-evals demo --matrix
+```
+
+[Write an evaluation](authoring.md) · [Agent settings](#agent-settings) · [Budgets](#budgets) · [Scores](#scores) · [Verifiers](#verifiers) · [Replay](#recordings) · [CI](#reports-and-ci) · [Migration](#migration)
 
 ## CLI
 
-Run `npx acp-evals <command> --help` for accepted flags. A suite path names a trusted local ES module exporting a suite object as `suite` or `default`.
+Use `npx acp-evals [filter] [options]` in a **trusted project**. A plan imports your config, suites and their dependencies. Replay runs your local scores with your permissions. Keep these modules free of side effects. Keep private data out of logs, including plan and JSON output.
 
-| Command | Starts a model? | Result |
-|---|---|---|
-| `plan suite.mjs` | No | Shows the selected trials, maximum trial count, refresh count and historical cost estimate. |
-| `iterate suite.mjs --baseline dir --case id --model name` | Only with `--record --out NEW_DIR` | Replays one compatible trial or previews the change. |
-| `record suite.mjs --out dir` | Yes, for new attempts | Captures model turns, grades them, and writes suite and report files. The former run alias is disabled. |
-| `replay suite.mjs --recordings dir` | No | Verifies the source, grades a disposable copy, and prints the report. Use this in CI. |
-| `grade suite.mjs --results dir` | No | Updates the grades and report **in place**. |
-| `report dir --format json` | No | Reads saved grades and emits a report on stdout. |
-| `report revised --baseline current` | No | Compares the same cases and activation modes across two instruction revisions. |
+| Request after `npx acp-evals` | Result |
+| --- | --- |
+| `demo` or `demo receipt` | Replay the packaged chapter or receipt example offline. [Evidence and limitations](verification/README.md) |
+| `demo --copy regrade` | Create the chapter project in a new direct subdirectory. [Edit a score and replay](error-analysis.md). |
+| `release --plan` | List matching trials, prompts, staged paths, scores, gaps and costs. Start no agents or verifiers. |
+| `release` | Regrade matching recordings. Report missing evidence. Omit the filter to select the project. |
+| `release --live --max-sessions 2` | Permit up to two new sessions for gaps, including retries. This can spend money. |
+| `release --live --fresh` | Request new attempts even for matching recordings. Preview the cost in sessions with `--plan --fresh`. |
+| `cleanup --verify` | Permit [Docker verification](#verifiers) for missing process results. Add `--live` separately to permit agent sessions. |
+| `release --from review.acp-bundle` | Use only the named bundle and local definitions. `--verify` permits local checks on its files. No live sessions or state updates. |
+| `--help` or `export --help` | Show the options available for that operation. |
 
-Select trials with `--case`, `--configuration`, `--harness`, `--model`, `--mode`, or `--repeat`. Repeat a flag to select multiple values. Different flags narrow the selection together. When capturing a subset, pass the same selection to replay.
+The filter matches a case-sensitive substring in the suite path, scenario ID, effective prompts or trial ID. Narrow it with `--agent ID`, `--condition NAME` and `--repeat N`. Repeat 1 selects the first sample. It does not change the sample count. Use `--cwd DIR` for the project and its relative paths. The built-in demo uses its own project.
 
-`record --concurrency 2` permits two simultaneous trials. An existing output root resumes eligible work and reuses matching finished attempts. Use a fresh directory to sample the same configuration again.
+Use `--format json` for machine-readable results. A tree is the default. `--matrix` compares scores across agents or conditions. `--verbose` adds diagnostics, model confirmation and attempt history. For a committed suite, use [`--ci`](#reports-and-ci). See also [changed files](#changed-files), [grant](#budgets), [export and inspect](#share-a-recording), [compare and promote](#recordings) and [migrate](#migration).
 
-Recording and in-place grading hold `.suite.lock` until the report is written. A second writer stops immediately. The first line contains a JSON object with the writer's `pid`. The lock also contains an ownership token. Older lock files contain only a PID. The runner does not remove a lock from a previous run. If a lock remains after a crash, confirm that its process has stopped before you remove the file.
+## Project files
 
-`record --reporter ./progress.mjs` loads an additional Consola reporter with a synchronous `log(record)` method. Its `record.event` contains structured progress. Progress goes to stderr.
+Save one default config as `acp-evals.config.mjs`, `.js` or `.ts` at the project root. Export a suite or an array of suites by default from each `*.acp-evals.mjs`, `*.acp-evals.js` or `*.acp-evals.ts` file. The CLI loads TypeScript with tsx. Importing helpers alone schedules nothing.
 
-| Exit | Meaning |
-|---|---|
-| `0` | Selected gates passed, or planning succeeded. |
-| `1` | A quality or efficiency gate failed. |
-| `2` | Invalid input, insufficient quality coverage, missing or changed evidence, an unfinished trial, incompatible graders, or a grader or reporter error. |
-| `130` | A live run received SIGINT. |
+A nested directory with its own `acp-evals.config.mjs`, `.js` or `.ts` is a separate project. Use `--cwd` to select it. Discovery skips the private state, root `plan/`, `.git`, `node_modules`, `.acp-evals`, `.cache`, `.aws` and `.ssh` directories. Without config, the plan identifies aliases that need setup. An unknown alias in a configured project is an error.
 
-The runner records `process_exit` as `124` for a timeout and `130` for cancellation. On POSIX, the runner gives the process tree 400 ms to stop before it forces the remaining processes to exit. If the runner cannot list descendants, it can stop the trial's process group immediately. In that case, a child that started a separate process group can survive.
+Import these synchronous declarations from `'acp-evals'`. Use nested arrays for scenarios, agents and rules.
 
-## Plan a refresh
+| Call | Meaning |
+| --- | --- |
+| `instructions(path, scenarios)` | Stage one file by basename at the trial root. Default `present`. Add `absent` for a control. |
+| `skill(path, scenarios)` | Point to `SKILL.md`. Default `discovery` installs the skill under `.agents/skills/<directory>/`. `explicit` also prefixes the first prompt with the skill path. `absent` omits the skill. |
+| `scenario(prompt, options?, agents)` | Supply text, `promptFile(path)` or an ordered list of either for one conversation. Options are `id`, `fixtures`, `conditions` and `repeats`. Defaults are a hash of the prompts, no fixtures, the suite default condition and one sample. |
+| `agent(id, options?, rules)` | Select a config alias. The only scenario override is `{ reasoning: 'high' }` or another adapter-supported value. Same alias and effective reasoning share a trial. Distinct settings require separate trials. |
+| `agent.each(ids, rules)` | Apply the same rules to each alias. An empty rule list leaves the trial ungraded. |
+| `score(id)` and `verify(id)` | Select a registered score or verifier. A named score definition also works directly. |
 
-Use `plan --baseline DIR` or `plan --out DIR` with the same filters as a proposed recording. Both read saved results without writing. Use `--format json` for the queue. `reusable` includes failed assertions and grader changes. `stale` identifies changed inputs. `missing` has no completed trial. `blocked` means a terminal failure will not retry automatically. An incompatible or corrupt baseline stops the preview.
+Supply distinct IDs for scenarios in one entry. Use a nonempty `conditions` array for an exact selection. Each target, condition and repeat contributes one trial. A second prompt in a conversation adds a turn. A second score adds no sessions.
 
-`sessions` and `prompts` count the requests needed to refresh selected trials. Internal model calls can vary. `estimate.currencies` sums historical costs for those trials by currency. `--prices FILE` can price saved usage. `estimate.unknown` counts trials without a usable previous cost. These figures cannot predict a subscription percentage.
+For local focus, use `scenario.only(...)`, `agent.only(...)` or `score.only(id)` at the reference. Score focus takes priority over agent focus, then scenario focus. Check `--plan` to see which uses remain. Explicit filters further restrict the selection.
 
-`iterate` requires one case, one model or configuration and one matching trial. Repeat defaults to 1. Add `--mode` when needed. Offline replay uses a disposable copy. A stale or missing trial returns a preview with no current verdict. Explicit recording always samples that trial once, even if it matches. Use a new sibling directory. A missing baseline gives no earlier verdict or cost estimate. `iteration.json` stores the previous and current checks, grader information and evidence path. Development reports stay separate from acceptance. A changed prompt or grader limits the comparison.
+### Inputs
 
-## JavaScript API
+Resolve sources against the entry file, or against the config for hidden verifier files. A helper can use `new URL('./fixtures/', import.meta.url)` for its own directory. Use workspace-relative paths with `/` separators for destinations and scores. Omit leading `./`, parent references, empty segments, backslashes and colons.
 
-Import these names from `acp-evals`. Paths named `result` refer to **one trial attempt**. `resultRoot` and `recordings` refer to the **suite directory** containing `suite.json`.
+Set `fixtures` to a directory to stage its contents, or map each destination to a source file, directory or inline text. For example, this scenario option supplies two inputs.
 
-| Call | What the caller gets |
-|---|---|
-| `planIncremental(suite, { resultRoot, filter, prices })` | Read-only refresh plan and estimated costs. |
-| `await iterateSuite(suite, { baseline, filter, prices })` | Preview or replay one trial. Supply `record: true` and a fresh `resultRoot` only on request. |
-| `planSuite(suite, { resultRoot, filter })` | Validated trial matrix without an adapter launch. |
-| `await runSuite(suite, { resultRoot, concurrency, signal, observer })` | Persisted suite manifest and attempt outcomes. `harnessConcurrency` can cap concurrency per harness. |
-| `await replaySuite(suite, { recordings, filter, prices })` | Report from applying the current checks to a copy of the saved suite. |
-| `buildReport(resultRoot, { filter, prices, gates, baseline })` | Structured counts, rows, cost totals, comparisons, gate decisions, and observer errors for saved grades. Set `baseline` to an earlier result directory to compare the same activation mode. |
-| `await runTrial(options)` | One attempt’s run metadata. Supply `task`, `prompt`, `mode`, `model`, `harness`, and a fresh `result` path. Inspect `terminal_status` and `process_exit` before grading. |
-| `await gradeTrial(result, checks, { revision })` | Grade bound to the verified recording, also written to `grade.json`. |
-| `inspectGrade(result, checks, { revision })` | Saved grade with a `stale` flag. |
-| `graderRevision(checks, revision)` | Fingerprint of the grading policy, named check functions and optional external revision. |
-| `new SetupError(message)` | Throw from a check to identify a grader setup failure. |
-| `readToolCalls(result)` | Tool observations with status, paths, input, output, and contributing transcript lines. Requires a complete transcript. |
-| `skillActivation(result, { skill, completeReadCoverage })` | `observed`, `unknown`, or `ruled_out`, plus evidence for an observed skill read. Supply `completeReadCoverage: true` only if all reads are instrumented. |
-| `readTelemetry(result, { prices })` | Duration in seconds, available counts, context occupancy, and cost with provenance. |
-| `compareArms(manifest, { prices })` | Paired outcomes, effort deltas, and unmatched trials, grouped by model. |
-| `renderTable(report)` | Human-readable report string. |
-| `createConsoleReporter(stream, extraReporter)` | Observer suitable for `runSuite`. The default stream is stderr. |
-| `exitStatus({ signal, cells, suiteStatus, gate, observerErrors })` | Numeric CLI status. Pass report rows in `cells` and report gates in `gate`. |
-| `parseEventChunks(chunks)` | Transport diagnostics from ACP text or buffer chunks, including the reported model and stop reason. Use recording verification and grading for verdicts. |
-
-Each configuration needs `id`, `harness`, and `model`. Optional fields include `agentCommand` for the adapter launch command, `acpx` for the client executable, `timeoutMs` for the trial deadline, `concurrency`, and `allowedTools` for the client's tool list. Case and suite `repeats` default to one. Programmatic filters use plural keys, for example `{ cases: ['receipt'], modes: ['present'], repeats: [1] }`. Use identical harness settings within a baseline/treatment pair. [Suite authoring](authoring.md)
-
-Live trials request temporary sessions where the harness has a storage control. Set `persistSession: true` on a configuration or in `runTrial` to use the adapter's normal storage. The existing `persistCodexSession` option still works for Codex. An explicit `persistSession` takes precedence. The runner always saves its own recording under `--out` for offline replay.
-
-| Harness | Default request in `run.json` | Effect on local history |
-| --- | --- | --- |
-| Codex | `codex-ephemeral` | The official adapter starts an ephemeral Codex thread. |
-| Claude Code | `claude-no-transcript` | The official adapter receives the SDK option `persistSession: false` on `session/new`. |
-| OpenCode | `opencode-memory` | The CLI receives `OPENCODE_DB=:memory:` for this process. |
-| Cursor | `cursor-private-profile` | Cursor writes its ACP store under a temporary `CURSOR_CONFIG_DIR`. |
-| Grok Build | `grok-private-profile` | A private `GROK_HOME` holds the review and its index. The CLI uses the existing sign-in. |
-| GitHub Copilot | `copilot-private-profile` | A private `COPILOT_HOME` holds the session and index. The profile sets `remoteExport` and `remoteSessions` to false to disable account history sync and remote control. |
-| Gemini CLI with an environment API key | `gemini-api-key-private-profile` | A private `GEMINI_CLI_HOME` holds the chat files. The process must have `GEMINI_API_KEY` and an eligible user profile. |
-| Other Gemini sign-ins and other harnesses | `adapter-default` | The adapter uses its existing profile and can retain the chat. |
-
-The private profiles reuse the harness settings and resources needed for the run. Each process gets a separate directory outside the trial workspace. The runner removes it when the run finishes or fails. A hard kill or machine crash can leave a temporary directory on disk.
-
-Gemini keeps its normal profile when there is no environment API key, when Google login or Vertex is configured, or when the user profile contains a Google sign-in. See the [live verification](verification/harness-history.md) for the routes tested.
-
-`session_storage_request` identifies the requested setting. Third-party adapters and versions can handle it differently. Live comparisons include changes to the storage strategy. Existing recordings still replay offline.
-
-Use the same settings for a one-shot review outside an eval with `acpx-session HARNESS [acpx options] -- [exec arguments]`. It runs the bundled acpx client from the current directory and returns its output and exit status. Use `--agent COMMAND` before the separator for a custom adapter. For example:
-
-```sh
-acpx-session claude --model "$model" --approve-reads --non-interactive-permissions deny --format quiet -- -f review.txt
-```
-
-## Reuse a recording
-
-Each report verifies the saved evidence again. Within that report, rows, comparisons and cost calculations use the same verified recording and grade. Grading checks the recording before and after the checks run. A change to the evidence invalidates the grade.
-
-The runner uses version 2 input fingerprints for fixtures, instruction files and skill packages. It checks file contents and whether any execute bit is set. For skills it also checks link targets and the directory tree, including empty directories. It skips `.git`, `node_modules` and `evals` inside a skill package during staging and fingerprinting.
-
-A change to these inputs requires a new recording. The first `record` with older fingerprints also starts a new attempt for cases with these inputs. It keeps earlier attempts. Later runs can reuse a matching attempt. For a comparison across instruction revisions, the fixtures must still match. The candidate instructions can change.
-
-For older recordings, `grade` and `replay` first check the original replay fingerprint. They then compare each fixture with the verified final workspace. They also compare the instruction file or skill tree in modes that staged it. This check can confirm the final state only. It cannot prove the starting permissions or directory tree. If the agent changed an input, the check can fail even with the original suite. Restore the original inputs or record a new attempt.
-
-## Check outcomes
-
-`gradeTrial` records a failed Node assertion or a negative verdict as `outcome: "failed"`. It records other exceptions, gaps and invalid results as `outcome: "setup"`. The same rules apply to synchronous checks and to promises that resolve or reject. Later checks still run.
-
-Each setup error increases the row's `grader_setup_errors` count. The report excludes that check from quality counts, improvements and regressions. The CLI exits `2` even when `allowFailure` includes the mode. [Migrate existing checks](authoring.md#migrate-existing-checks)
-
-## Check the prompted turn
-
-Supply exactly one of `prompt` or `turns`. A conversation has at least two objects with a nonempty `prompt` each. It uses the bundled ACP runtime. Custom `acpx` executables support single prompts only. The timeout covers the whole session. Explicit skill instructions apply to the first prompt. Verification checks the order, text, session ID, activity, model evidence and completion of each turn.
-
-Checks receive `turns` with each `prompt`, combined text `reply`, `updates`, `calls` and `stopReason`. The workspace contains the final state. `readTurnUpdates` and `readToolCalls` select the last turn. `skillActivation` checks all recorded turns. `readTelemetry` counts conversation prompts and tool calls, sums complete prompt usage and uses the latest session cost snapshot.
-
-For a recorded trial, `readToolCalls`, `skillActivation`, `readTelemetry` and the receipt example use only the session that received the prompt. The turn starts with the `session/prompt` request and ends with its response. The runner matches replies to file requests within that turn. It ignores updates from other sessions and activity outside the turn. Duration still measures the full attempt.
-
-If both peers use the same request ID, Sumo uses the message direction to match replies. If the prompt reply is ambiguous, the runner cannot seal the recording. A tool call with no status starts as `pending`. An ambiguous file reply gives the call the status `ambiguous`.
-
-The runner keeps the full `events.jsonl` file for inspection and verifies all its bytes. Tool observations keep the original line numbers. For separate protocol fragments without a prompt or session ID, the evidence helpers read the supplied events.
-
-A completed read of the skill gives `observed`. To get `ruled_out`, the transcript must be complete, the prompt must end with `end_turn`, and you must set `completeReadCoverage: true`. If a read of the skill is still pending when the turn ends, the result stays `unknown` unless another read already proved it. A late reply cannot resolve that read.
-
-Grading policy version 2 includes these changes and the new check outcomes. Use `replay` to test earlier recordings with this policy. Use `grade` to update all saved grades together. The `report` command reads saved grades and calculates telemetry from the trace.
-
-## Read the quality summary
-
-The table starts with the fraction of graded trials that passed every check. The table column `passed` counts checks within one trial. An allowed failure still counts as a failure in both places. Gate settings control the exit status.
-
-In JSON, `counts.passed` gives the overall result. Each entry in `quality` groups selected trials by case, configuration, harness, model, mode and grader revision. Only the latest attempt of each trial counts. The attempt must have completed with a grade and no grader setup errors. A group with no complete grades has no entry. Check coverage before comparing results.
-
-- `quality[].passed` gives the number of trials that passed every check and the number with complete grades.
-- `quality[].checks[].passed` uses only trials that ran that check. Each ratio has a `value` and a `denominator`.
-- Match each ID in `failed_trials` to `rows[].id` to find the evidence and diagnostics. Several checks can fail on the same trial.
-- Each row includes the full `grader_revision` and individual quality results in `checks`. A partial grade can have individual results even when the summary excludes the trial.
-
-See the [example report](../examples/report.example.json) and the [review guide](error-analysis.md).
-
-## Quality coverage
-
-Without `gates.quality.pass`, all selected modes must pass unless listed in `gates.quality.allowFailure`. With `pass`, only listed modes must pass their assertions. A mode listed in both must pass. Every selected trial must still complete and have a grade free of setup errors.
-
-The `pass` list must contain at least one mode. Each listed mode must occur in the full suite after applying each case's `modes` setting and before filtering. The runner checks this when planning, before recording, and when evaluating saved or overridden gates.
-
-With a `pass` list, JSON reports include `gates.skipped_modes` and the table names any skipped requirements. By default a filter may omit some listed modes if it selects at least one. Set `gates.quality.requireAllModes: true` alongside `pass` to require at least one selected trial for every listed mode. This checks coverage by mode across the selection, so you can still narrow the cases or repeats.
-
-If the selection falls short, the report keeps the trial outcomes, sets `gates.met` to `false` and includes a `quality:coverage` result with `reason: "missing_modes"`. The CLI exits `2`. Use `replay` to apply the current suite's policy in CI. The `report` command uses the policy saved by `record` or `grade`.
-
-## Interpret effort
-
-The JSON report lists the outcome and relative evidence path for each trial, then the paired comparisons and gate decisions. [Example report](../examples/report.example.json)
-
-You can regrade and inspect a single mode. Comparing two modes requires both grades to have the same grader fingerprint. If they differ, the report keeps the individual results and marks the pair with `reason: "grader_mismatch"` and `observation: false`. It withholds check differences and effort deltas and exits `2`, even when the baseline may fail.
-
-Run `acp-evals grade suite.mjs --results dir` without a mode filter to regrade both modes together. The fingerprint covers the grading policy version, check names, function source and the suite’s `graderRevision`. Change `graderRevision` when you change an imported helper or a captured value.
-
-Tool observations and provider usage have different coverage. An absent token count or bill is `null`. A reported zero remains `0`. Effort deltas use treatment minus baseline for comparable passing arms. `treatment_cost_per_success` includes spending on failed attempts. A single pair gives one observation.
-
-`rows[].effort.cost` gives the cost of the latest attempt. Each entry in `rows[].attempts` gives the attempt number, execution status, cost and its source, and `grade_passed`. For selected trials, `grade_passed` is `true` for a passing saved grade, `false` for a saved grade that failed, or `null` when the saved grade is unavailable. Use this field to find the cost of a passing attempt. Other rows have `grade_passed: null`.
-
-`rows[].effort.total_cost` includes all started attempts for that trial, including failures and retries after a change to the trial settings. The top-level `total_cost` covers the selected trials in the current result directory.
-
-Each total lists available amounts by currency in `entries` and counts attempts with unknown cost in `attempts_without_cost`. `value` gives a single sum when every started attempt has cost data in one shared currency. Otherwise it is `null`. The text report shows the amounts by currency and the number of attempts with unknown cost. An attempt that stops before its adapter reports final usage can have a partial amount.
-
-The table shows each trial's tool call count under `calls`. A missing count appears as `unknown`. The `Δ calls` column shows the treatment count minus the baseline count. If the baseline uses 3 calls and the treatment uses 5, the treatment row shows `5` and `+2`. Equal counts give `0`. A dash (`—`) means the comparison is unavailable.
-
-`readTelemetry(result).peak_context_used.value` is the maximum reported `usage_update.used` for that attempt, in tokens. The adapter can miss a peak between updates. The final snapshot stays in `context.used`. Compaction can make the final reading smaller. Each report row includes the latest peak under `effort.peak_context_used` and the peak for each attempt under `attempts`. A missing reading is `null`.
-
-Run `acp-evals report revised/ --baseline current/ --mode explicit` to compare two saved skill revisions. Record each revision in its own directory with the same suite, cases, repeats, fixtures, grader, and harness settings. The report pairs each selected revised trial with its original trial in the same mode. Read `comparisons.pairs[].effort.peak_context_used.delta` for the difference in tokens. A negative value means the revised run used less context at its observed peak. A failed trial or a missing reading gives a null delta.
-
-Old recordings report peaks from their saved events. To pair different revisions recorded with an older runner, run `acp-evals grade suite.mjs --results dir` on each directory with its original instructions, fixtures, settings, and ACP client version. Use the same graders and filters for both. This offline step verifies the original execution fingerprint and adds the shared settings fingerprint to the bound grade.
-
-To estimate cost from saved usage, pass `--prices rates.json` to `report` or `replay`. The following is an illustrative rate card. Replace the model key, rates, source, and date with those for your evaluation. A reported provider amount takes precedence. Mixed currencies remain separate entries.
-
-```json
-{
-  "source": "example contract",
-  "date": "2026-12-01",
-  "currency": "EUR",
-  "per": 1000000,
-  "models": { "exact-model-id": { "input": 1, "output": 4, "cached": 0.2 } }
+```js
+fixtures: {
+  'takes.csv': './fixtures/takes.csv',
+  'notes.txt': { text: 'Use the original titles.\n', executable: false }
 }
 ```
 
-## Verify a source checkout
+A string in the map names a source. Use `{ text }` for literal content, including an explicit file under `evals/`. Keep private tests and answers outside fixtures. The implicit skill copy excludes evals, checks, nested skills and instructions, registered hidden inputs and common private files. It includes ordinary references and scripts. Check the actual manifest with `--plan` before recording. Collisions, unsafe links and reserved paths can prevent staging. File filters cannot detect arbitrary secrets.
 
-Run `npm ci`, then `npm test` for the committed model recordings, `npm run test:framework` for the runner and packed CLI, and `npm run check:types` for the JavaScript and JSDoc contracts. The framework suite uses a local ACP peer for transport checks. It does not evaluate model behavior.
+## Agent settings
+
+Use `defineConfig({ agents, budget, taskBudget, scores, verifiers })` from `'acp-evals'`. The [receipt guide](authoring.md#choose-a-harness-and-model) configures two different harnesses. The [parser config](../examples/parser/acp-evals.config.mjs) registers project scores and verifiers.
+
+| Field in `agents[id]` | Behavior |
+| --- | --- |
+| `command`, `model` | Required ACP launch command and exact model ID. Confirm the adapter supports that ID. A missing or mismatched confirmation stops capture. |
+| `harness` | Selects profile handling. By default the runner derives the name from the executable. Specify it for wrappers and launchers. |
+| `reasoning` | Optional adapter setting. An unsupported or unconfirmed value stops capture. |
+| `optional` | Default false. An optional target with no reusable evidence and a known missing executable can skip. A failed trial still counts. |
+| `budget` | Override any per-agent default. See [budgets](#budgets). |
+| `timeoutMs` | Positive session timeout in milliseconds. Default 330000 for the whole ACP conversation. |
+| `allowedTools` | Optional array passed to the ACP client. Enforcement depends on the adapter. |
+| `completeReadCoverage` | Default false. Set true only when the adapter reports every relevant read. It affects [bypass claims](#skill-activity). |
+| `isolated`, `multiAgent` | Both default false. Only Codex supports these opt-ins. `multiAgent: true` requires `isolated: true`. |
+
+The runner uses a temporary workspace. It requests read approval and denies unresolved noninteractive permission requests. The adapter can inherit environment variables, credentials and host file access. Restrict its permissions, network and environment at the host. A workspace or a temporary profile alone cannot confine an agent. If another installed skill or global instruction can reach the agent, an absent control may be contaminated.
+
+Codex uses an ephemeral session. With `isolated: true` the runner gives Codex private `HOME`, `USERPROFILE`, `CODEX_HOME` and temp directories. It links only an existing `auth.json` from the original Codex home. Login and token refresh can still use that file. The temporary config disables web search, apps and, by default, multi-agent work. Other adapter settings and the inherited process environment can affect a run. Verify the setup before comparing targets.
+
+### One-shot sessions
+
+For an independent live request, use `acpx-session HARNESS [acpx options] -- [exec arguments]` from the installed binaries. Supply `--agent COMMAND` before the separator for a custom adapter. The wrapper runs `acpx exec` in the current directory and forwards its output and exit status. It can incur charges outside the eval budget.
+
+The session settings request ephemeral Codex sessions, suppress Claude transcripts and use an in-memory OpenCode database. Cursor, Grok Build and Copilot use temporary profiles that can include local settings and linked resources. Gemini uses a private profile for compatible API-key setups. Other configurations can use the adapter default. These settings cannot guarantee deletion from a hosted service. [Historical local checks](verification/harness-history.md)
+
+## Budgets
+
+`budget` defaults to `{ sessions: 10, concurrency: 2, retries: 0 }` per alias. `agents[id].budget` overrides individual fields. `taskBudget` shares the top-level session and concurrency defaults across aliases unless you set them separately. Sessions and retries accept zero. Concurrency must be positive. `--max-sessions N` sets a positive command limit.
+
+A standalone invocation gets its own allowance. For delegated work, the host can issue a shared grant once and pass it to every worker.
+
+```sh
+ACP_EVALS_TASK=$(npx acp-evals grant --max-sessions 5)
+export ACP_EVALS_TASK
+npx acp-evals cleanup --plan
+```
+
+Use the same private state directory for each command. A process with `ACP_EVALS_TASK` cannot issue another grant. The host must enforce the environment, protect the ledger and prevent work outside the grant. An unrestricted worker can remove environment variables or run a provider directly. The grant limits cooperating runner processes.
+
+The runner reserves the selected gaps together. Matching work in progress can be joined. If the selection exceeds a limit, narrow it before launch. Started attempts count even after interruption. A retry of an eligible capture error needs another reservation. A failed score never triggers a retry. Replay consumes no sessions.
+
+The plan counts new sessions and prompts before retries. It also lists verifier work. `summary.costs` totals historical readings by currency across the selected histories. `unknownCosts` counts unknown readings. Neither value predicts a new bill. Session limits cannot cap internal provider calls, delegated model work, tokens or subscription usage.
+
+## Changed files
+
+```sh
+npx acp-evals --changed --plan
+npx acp-evals --changed --since origin/main --plan
+npx acp-evals --changed --files-from changed-paths.txt --plan
+```
+
+By default Git supplies staged, unstaged and untracked nonignored changes relative to HEAD. `--since` starts at the merge base. Use either `--since` or `--files-from`. A failed Git query without a list is an error.
+
+`--files-from` opens the list relative to the project selected by `--cwd`. Write one path per line in UTF-8. Include deleted paths and both names of a rename. An empty list selects no trials.
+
+To see which trials depend on the parser skill’s form rules, start where you installed `acp-evals`, with no existing `parser/` directory.
+
+```sh
+cp -R node_modules/acp-evals/examples/parser parser
+```
+
+If you’re at the root of a Git repository with at least one commit, list paths relative to the repository root. Keep the `parser/` prefix or the runner will skip the file.
+
+```sh
+printf '%s\n' parser/skills/simplify-query/references/forms.md > parser/changed.txt
+npx acp-evals --cwd parser --changed --files-from changed.txt --plan
+```
+
+Outside Git or before the first commit, use paths relative to the project. With the same copy, only the line inside `parser/changed.txt` changes.
+
+```sh
+printf '%s\n' skills/simplify-query/references/forms.md > parser/changed.txt
+npx acp-evals --cwd parser --changed --files-from changed.txt --plan
+```
+
+Both plans read `parser/changed.txt` and select 12 trials. The example’s session budget is too small to run them all, but `--plan` starts no sessions.
+
+Selection follows entry modules, imports, config, prompts, fixtures, applicable instructions, listed skills, resources, scores and hidden verifier files. It uses current and historical paths when available. It reads old source as data. A skill link adds a selection dependency. It grants no staging or execution permission.
+
+Selection also follows project data files read by suites, scores and their imported helpers with `readFile` or `readFileSync` from Node’s `fs` or `fs/promises`. For example, `readFileSync(new URL('./threshold.json', import.meta.url))` tracks the file beside that module. A string path resolves from the process working directory, even with `--cwd`. A hidden verifier reads its staged workspace. Snapshot helpers such as `readText` and `readJson` read recorded evidence and add no project dependencies. If a reader uses a computed path that the planner cannot resolve, it keeps that module’s consumers and explains why in `diagnostics`.
+
+Inspect `changes`, `trials[].reasons`, `diagnostics` and `excluded` in JSON. Dynamic imports, ambiguous links or missing history can widen the selection. Uncertain external skill availability can prevent reuse. A precise alias edit can select only that target. Shared config changes can select all. Run without filters or `--changed` for full coverage.
+
+## Scores
+
+Import `defineScore(label, fn, options?)` from `'acp-evals'`. It returns a named callable definition immediately. The evaluator awaits `fn(context)`. Use it directly in an agent's rules, or register it in `defineConfig({ scores: [definition] })` and use `score(id)`. IDs must be unique in the resolved scope. Verifier rules get a verifier ID prefix.
+
+```js
+import { defineScore } from 'acp-evals';
+import { toolCalls } from 'acp-evals/scorers';
+
+export const calls = defineScore('visible calls', toolCalls(), {
+  id: 'calls', unit: 'calls', reportOnly: true
+});
+```
+
+| Return from `fn` | Result |
+| --- | --- |
+| Boolean or `{ pass: boolean }` | Requirement, `passed` or `failed`. |
+| Finite number or `{ value: number }` | Measurement. Use inclusive `min` and/or `max` in the options, or `reportOnly: true` for `reported`. Set `unit` if useful. |
+| `{ status: 'unverified', reason: '…' }` | Applicable rule lacks evidence. Supply a nonblank reason. |
+| Throw, reject, omit a return or mix incompatible fields | Grader `error`. Independent scores still run. |
+
+Verdict and measurement objects can include `message`, JSON values for `actual`, `expected` and `metadata`, and `lines` with positive transcript line numbers. Diagnostics can enter a bundle. Include only what reviewers need. A cancelled score gets `cancelled`.
+
+Set `id` before changing a label. Custom IDs default to the label. Relabel a built-in with `defineScore('receipt created', exists('receipt.md'))` to keep its ID. Use `when: ['discovery', 'explicit']` to apply a rule only in those conditions. A filtered rule has no result.
+
+Set `file: 'receipt.md'` for direct final UTF-8 output in `context.file`. A missing file or wrong type fails a requirement before the function runs. An unavailable body or snapshot leaves it unverified. A report-only measurement stays unverified for either problem.
+
+### Built-in scores
+
+Import from `'acp-evals/scorers'`. Each requirement accepts an options object with `when`. Put it last, or in the single object for `hasText`.
+
+| Call | Checks |
+| --- | --- |
+| `exists(path)` | A regular file exists, even if empty. |
+| `hasText({ includes, ignoreCase, file, when })` | Require a nonblank final reply or named final file and every literal term. All options are optional. Omit `includes` or use `[]` for text alone. Terms must be nonblank. Matching is case-sensitive unless `ignoreCase: true`. Unknown reply boundaries give `unverified`. |
+| `unchanged(path)` | One original entry is intact. Check a directory's contents separately. A missing original entry leaves this unverified. |
+| `onlyChanges(paths)` | Every net change is on the exact list. `[]` permits none. A listed file can still be deleted. |
+| `skillUsed(boolean)` | Require observed activation or confirmed bypass. |
+| `readReference(path)` | Require a successful read of a staged skill resource. |
+| `ranScript(path, { exitCode })` | Require a confirmed launch. Omit `exitCode` if success is a separate question. |
+| `exits(code)` | Require this exit code from a verifier, including a deliberate nonzero exit. |
+| `toolCalls()` | Measure recorded calls. Wrap this metric in `defineScore` with bounds or `reportOnly`. |
+
+### Score context
+
+The evaluator supplies read-only evidence. Use the same context for local and built-in rules.
+
+| Field | Contents |
+| --- | --- |
+| `scenario`, `condition` | Scenario `id` and original first `prompt`, plus the selected condition. |
+| `agent` | `id`, `harness`, requested `model`, `confirmedModel` and effective `settings`. |
+| `recording` | `id`, `repeat`, `attempt` and `metadata`. A retry or fresh attempt keeps the repeat number. |
+| `turns`, `reply` | Each turn has its effective `prompt`, all assistant `text`, final `reply`, `stopReason`, `calls` and `events`. The top-level reply is the last final answer. Null means the boundary is unknown. |
+| `calls`, `events` | Calls across turns and the recorded ACP events. Each call includes `id`, `kind`, `status`, `paths`, `input`, `output` and `lines`. Optional fields include `title` and `terminal` with `output`, `exitCode` and sometimes `cwd`. |
+| `activation`, `activity` | Skill status, observations and coverage. |
+| `original`, `workspace`, `changes` | Staged and final snapshots and their net difference. Each can be null. `file` is available only on request. |
+| `verification` | `{ code, stdout, stderr }` for a verifier's rules. Otherwise null. |
+| `usage` | `toolCalls`, `durationMs`, `inputTokens`, `outputTokens`, `peakContextTokens` and `cost`. Each has `value`, `unit` and `source`. Null means unknown. Preserve measured zeroes. |
+| `signal` | AbortSignal for cooperative cancellation. |
+
+### Files and changes
+
+Use `await readBytes(tree, path)`, `await readText(tree, path)` or `await readJson(tree, path)` from `'acp-evals'`. A successful read gives `{ status: 'ok', value }` with a Buffer, UTF-8 string or parsed JSON value. Empty text and JSON null are valid.
+
+A diagnostic has `message` and a `status` of `missing`, `wrong-type`, `unavailable` or `invalid` for malformed JSON. Readers never follow links. Invalid paths and failed integrity checks throw. A missing deliverable can fail a task. An omitted body cannot establish failure.
+
+`tree.entries` is a sorted manifest of paths and kinds. Files include a digest and executable flag. Directories include empty ones. Symlinks retain their literal target. Each change includes `path`, `kind` (`created`, `modified` or `deleted`) and the applicable `before` and `after` entries. A move gives two changes. A type replacement gives one modification. An empty array means equal endpoints. Check activity separately for reverted edits.
+
+### Skill activity
+
+`activation` is `observed` for an attributable successful `SKILL.md` read. It is `ruled_out` only with complete read coverage across turns. Otherwise it is `unknown` or, without an installed skill, `not_applicable`. Limit activation requirements to installed conditions.
+
+`activity.observations` includes `action` (`read` or `execute`), skill-relative `path`, one-based `turn`, `callId`, `lines`, `outcome` and `exitCode` when known. `activity.coverage` records completeness by action, path and turn. The runner recognizes direct reads and some terminal output attributable to the staged file. It requires a structured launch for a script. An outer shell's successful exit does not prove a nested script ran.
+
+A positive match can establish an action. A mismatch fails only with adequate coverage. Missing or ambiguous evidence can leave a requirement unverified. A filename mention, denied read or verifier launch cannot establish agent activity. For order-sensitive checks inspect the events. Rule order says nothing about action order.
+
+### Test a rule
+
+Import `evaluate` from `'acp-evals/testing'`. Use `await evaluate(rule, fixture, { config, cwd })` for one definition or `score(id)`. The last two arguments are optional. A reference loads the project config unless you supply one. Supply partial context and complete `files` or `originalFiles` maps of paths to text or bytes. `{}` as a file map means an empty tree. Omit that map for unavailable evidence.
+
+The result includes `id`, `label`, `policy`, `status` and applicable diagnostics. If a supplied condition excludes the rule, the result is `undefined`. Supply `verification` to exercise a process score. This helper never launches a verifier. [Runnable example](authoring.md#test-the-score-offline)
+
+## Verifiers
+
+A verifier produces process evidence. A score judges it. In config, register `defineVerifier(id, request, rules)` or a group such as `defineVerifier('parser', [verify('syntax'), verify('sale-tags')])`. Import both operations from `'acp-evals'`. Select `verify('parser')` in the suite. Duplicate registrations, cycles and unknown IDs are errors. [Complete verifier module](../examples/parser/verifiers.mjs)
+
+- Set `base` to `'final'` or `'original'`. Supply an argv array such as `command: ['node', '--check', 'tags.mjs']` and a positive `timeoutMs`. Optional `cwd` defaults to the copy's root. Optional `stdin` defaults to empty text.
+- Set `hidden` to a trusted file. The runner adds it by basename at the copy's root after the trial. A tested program can read it during verification.
+- Use `overlay: [{ fromFinal: 'test.mjs', to: 'test.mjs' }]` with the original base to test a submitted regression test against the old implementation. Destinations must be new. Check the failure message as well as a nonzero exit.
+
+The runner shares one process result among its scores. Distinct commands use separate copies. Matching receipts can replay without Docker. The receipt key covers the image and limits, base, working directory, command, input, timeout, overlay and prepared files including the hidden check. A changed check can require new verification with zero new model sessions.
+
+### Docker setup
+
+Use a trusted local Linux or macOS Docker host with the Unix socket at `/var/run/docker.sock`. Install this pinned Node 24 Alpine image separately if you authorize a download.
+
+```sh
+docker pull node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+```
+
+After review, use `npx acp-evals cleanup --verify` to run missing checks against recorded files. Verification never pulls an image or falls back to running the command on the host. A missing local image or missing input leaves checks unverified. A normal process exit supplies evidence. Launch errors, resource failures and timeouts indicate infrastructure trouble.
+
+The container runs as UID 1000 with a read-only root and workspace, no external network, dropped capabilities, one CPU, 256 MiB memory, 64 processes and a 16 MiB temporary filesystem. Limits include 4096 entries, 32 MiB of workspace data, an 8 MiB hidden file, 64 KiB of command arguments and 1 MiB each for stdin, stdout and stderr. The runner requests forced container removal after execution or cancellation. Keep secrets out of the files and arguments. A process can forge its own success message.
+
+## Recordings
+
+Private state defaults to `.acp-evals/` under the project. Exclude it from source control. `--state DIR` overrides `ACP_EVALS_STATE`. Protect recordings, reports and the budget ledger together.
+
+The first complete capture for exact inputs stays selected, including a failed answer. A fresh run grades the new attempt and keeps history. Read `--verbose` before using `npx acp-evals promote RECORDING_ID` to change the local selection. Promotion keeps earlier attempts.
+
+The input key covers the entry path, scenario ID, alias, effective prompts, staged manifest, harness, launch command, requested model, settings, tool restrictions, read coverage, timeout, condition and repeat. Changing only a budget, score, threshold or display label permits regrading. A skill edit can leave an absent control reusable. External adapter updates or account changes can escape this key. Request fresh evidence when they matter.
+
+Use `npx acp-evals compare before.acp-bundle after.acp-bundle` or supply two local recording IDs. It shows the latest saved grades and changed inputs without regrading. Check unmatched rows, settings, prompts, files and policies before interpreting differences. To compare scoring changes, run the same trusted local definitions against each compatible recording.
+
+### Share a recording
+
+Review a narrow selection in private. Export requires a complete recording for every selected trial. Use a new output file.
+
+```sh
+npx acp-evals export receipt --agent editor --condition present --repeat 1 --preview
+npx acp-evals export receipt --agent editor --condition present --repeat 1 --out review.acp-bundle
+npx acp-evals inspect review.acp-bundle
+```
+
+Inspect the prompts, events, tool arguments, files, usage, grades, attempt history and verifier output. Export checks for some credential patterns. It cannot guarantee that private data is absent. `--omit path1 path2` removes matching file bodies from both snapshots. Copies can remain elsewhere. The manifest retains digests so some comparisons still work. Keep the bundle private until you have reviewed all fields.
+
+`inspect` checks integrity without loading a project or executing supplied programs. A digest cannot authenticate the sender. Replay in a trusted project with the same suite, config and inputs.
+
+```sh
+npx acp-evals receipt --agent editor --condition present --repeat 1 --from review.acp-bundle
+```
+
+## Reports and CI
+
+Run `npx acp-evals --ci --format json` for the full local replay. Supply `--from FILE` for a reviewed bundle with matching coverage. No provider login is necessary. A committed `.only` blocks CI. A filter or changed-only run can pass with partial coverage. Check `partial`, `focused`, `excluded`, `diagnostics` and `trials` before claiming full coverage.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Selected requirements passed, or the requested operation succeeded. A plan can list missing evidence and still succeed. |
+| 1 | At least one check failed without an overriding error. A failed control counts. |
+| 2 | Incomplete required work, grader or infrastructure error, invalid request, blocked run or unresolved migration. |
+| 130 | Cancellation. Inspect history before trying again. |
+
+Every selected required repeat must pass. Missing, stale, blocked and in-progress trials lack current coverage. An unverified required score or an ungraded required trial blocks a pass. Report-only measurements do not impose a threshold. A broken scorer still produces an error. Read individual scores even when a different error determines the exit.
+
+Use `summary` for trial totals, planned sessions, prompts and verifications, actual starts (`live`), `livePrompts`, `unknownLivePrompts`, joined work, replays and costs. `budget` shows remaining capacity and blockers. A matrix separates selected trials from checks. Multiple scores on one recording still give one observation. [Analyze a failure](error-analysis.md)
+
+## Migration
+
+Keep the v2 checkout, offline plan and recordings for comparison. V3 cannot replay v2 recordings. In a working copy, preview a declarative suite before applying the edits.
+
+```sh
+npx acp-evals migrate --source v2 --target v3 evals/release.eval.mjs
+npx acp-evals migrate --source v2 --target v3 evals/release.eval.mjs --write
+npx acp-evals release --plan
+```
+
+The preview parses files without importing them. For supported static suites the v2 upgrade creates sibling `*.acp-evals.mjs`, `.js` or `.ts` entries and `acp-evals.config.mjs`. It preserves the original files. Review each unresolved file, line, reason and next action. Dynamic factories, ambiguous bindings, conflicting destinations and checks outside the supported subset can require manual work. If the preview has unresolved locations, `--write` applies no edits.
+
+Compare prompts, staged inputs, models, conditions, repeats, scores and session counts. Test a passing and a broken result. V2 could expand all conditions by default. Preserve them explicitly. [Check migration semantics](v3-rfc.md#upgrade-in-one-direction) before authorizing any fresh samples.
+
+For the earlier API draft, `--source draft --target v3` and `--source v3 --target draft` handle the reversible subset. `--write` edits those files in place. Pass source modules or JSON argument arrays beginning with `"acp-evals"`. The transforms distinguish the old score constructor from v3 references and map `--mode` and `--configuration` to `--condition` and `--agent`. Check positional filters by hand. This inverse does not recreate a v2 suite.

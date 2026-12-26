@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffc122">
+  <title>acp-evals · Did your skill help?</title>
+  <meta name="description" content="Test coding agents with and without skills or AGENTS.md. Regrade two local ACP recordings offline and see which edit needs another model session.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="acp-evals · Did your skill help?">
+  <meta property="og:description" content="One reel, two recorded chapter files. Flip a grading rule and see how a comma changes the verdict. No model calls.">
+  <meta property="og:image" content="social-preview.png">
+  <meta property="og:image:alt" content="A raccoon rewinds two cassettes on the acp-evals console. Test coding agents. Replay both runs offline.">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="verification/tape-b.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="replay.js"></script>
+</head>
+<body id="top">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="tape" viewBox="0 0 43 28">
+      <rect x="1" y="1" width="40" height="26" rx="4" fill="currentColor"/>
+      <path d="M7 28l2-6h24l2 6" fill="#181610"/>
+      <rect x="5" y="5" width="32" height="13" rx="6" fill="#181610"/>
+      <circle cx="12" cy="11.5" r="4" fill="currentColor"/>
+      <circle cx="30" cy="11.5" r="4" fill="currentColor"/>
+    </symbol>
+    <symbol id="reel" viewBox="0 0 48 48">
+      <circle cx="24" cy="24" r="22" fill="currentColor"/>
+      <circle cx="24" cy="24" r="17" fill="#fff1cd"/>
+      <circle cx="24" cy="24" r="12" stroke="#181610" stroke-width="2.5" fill="#181610"/>
+      <path d="M21 7h6v9h-6zM21 32h6v9h-6z" fill="#fff1cd"/>
+      <path d="M21 7h6v9h-6zM21 32h6v9h-6z" fill="#fff1cd" transform="rotate(60 24 24)"/>
+      <path d="M21 7h6v9h-6zM21 32h6v9h-6z" fill="#fff1cd" transform="rotate(-60 24 24)"/>
+    </symbol>
+    <symbol id="link" viewBox="0 0 24 24">
+      <path d="M10 8l4-4a5 5 0 0 1 7 7l-4 4M14 16l-4 4a5 5 0 0 1-7-7l4-4M8 16l8-8" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><svg aria-hidden="true"><use href="#tape"/></svg> acp-evals</a>
+      <nav aria-label="Main">
+        <a href="#quickstart">Quick start</a>
+        <a href="#author">Your skill</a>
+        <a href="https://github.com/3rd-Eden/acp-evals">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="cover">
+      <div class="wrap studio">
+        <div class="intro">
+          <img width="1620" height="540" src="verification/acp-evals.webp" alt="acp-evals">
+          <h1>Did your skill help?</h1>
+          <p>Test coding agents with and without a skill or <code>AGENTS.md</code>. Change a check and replay both runs without paying for another answer.</p>
+          <div class="start">
+            <p>Node.js 22.13 or later · No model account needed</p>
+            <div class="command"><code>npm install -D acp-evals
+npx acp-evals demo --condition discovery</code><button hidden>Copy</button></div>
+            <p>Tape B passes 5/5. <a href="#quickstart">Replay both tapes ↓</a></p>
+          </div>
+        </div>
+
+        <div class="console" id="deck">
+          <div class="chassis" role="group" aria-labelledby="model">
+            <div class="plate">
+              <strong id="model">Reel E0F8 <span>/</span> Sound check</strong>
+              <span class="vents"></span>
+              <span class="offline">Offline</span>
+            </div>
+            <p>Two scripted ACP runs. Compare the final timestamps in <code>chapters.vtt</code>.</p>
+            <div class="decks">
+              <article>
+                <div class="cassette">
+                  <h2><b>A</b> Without skill</h2>
+                  <div class="window" aria-hidden="true">
+                    <svg><use href="#reel"/></svg><i></i><svg><use href="#reel"/></svg>
+                  </div>
+                  <small>Absent</small>
+                </div>
+                <code>03:59<span>,</span>081</code>
+                <p class="grade"><span class="strict miss">4/5 <b>Fail</b></span><span class="relaxed">4/4 <b>Pass</b></span></p>
+                <span>3 tool calls</span>
+                <p class="cues">Chrome · 0 chapters</p>
+              </article>
+              <article>
+                <div class="cassette">
+                  <h2><b>B</b> Skill available</h2>
+                  <div class="window" aria-hidden="true">
+                    <svg><use href="#reel"/></svg><i></i><svg><use href="#reel"/></svg>
+                  </div>
+                  <small>Discovery</small>
+                </div>
+                <code>03:59<span>.</span>081</code>
+                <p class="grade"><span class="strict">5/5</span><span class="relaxed">4/4</span> <b>Pass</b></p>
+                <span>5 tool calls</span>
+                <p class="cues">Chrome · 5 chapters</p>
+              </article>
+            </div>
+            <label class="control">
+              <span>Require WebVTT timestamps</span>
+              <input id="format" role="switch" type="checkbox" checked autocomplete="off">
+              <span aria-hidden="true" class="rocker"><b>On</b><b>Off</b></span>
+            </label>
+            <div class="readout"><span>2 recordings</span><span>0 live sessions</span></div>
+          </div>
+          <div class="verdict" aria-live="polite" aria-atomic="true">
+            <p class="strict">Same timing. A uses commas where WebVTT needs periods. Try switching off that check.</p>
+            <p class="relaxed">Both pass 4/4. The commas stayed in A’s file. Chrome still found zero chapters.</p>
+          </div>
+          <div class="tools">
+            <a href="#evidence">Inspect the tapes ↓</a>
+            <button id="permalink" hidden><svg aria-hidden="true"><use href="#link"/></svg><span aria-live="polite">Copy result link</span></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="evidence" class="wrap">
+      <p class="eyebrow">From the recordings · chapters.vtt</p>
+      <h2>One reel. Two chapter files.</h2>
+      <blockquote>“Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt.”</blockquote>
+      <div class="sheets">
+        <article>
+          <img src="verification/tape-a.png" alt="" width="280" height="280" loading="lazy">
+          <h3>A · Without the skill</h3>
+          <pre><code>02:58<mark>,</mark>533 --&gt; 03:59<mark>,</mark>081</code></pre>
+          <p>“Night train” runs for exactly 60,548 milliseconds. All five cuts land on time. When we loaded the file as a chapter track in Chrome 159, it read zero chapters.</p>
+        </article>
+        <article>
+          <img src="verification/tape-b.png" alt="" width="280" height="280" loading="lazy">
+          <h3>B · Skill available</h3>
+          <pre><code>02:58<mark>.</mark>533 --&gt; 03:59<mark>.</mark>081</code></pre>
+          <p>Chrome read all five chapters. The transcript explains the two extra tool calls. The agent listed the skills and read the chapter skill before writing the file.</p>
+        </article>
+      </div>
+      <details>
+        <summary>Compare all five chapter endings</summary>
+        <table>
+          <thead>
+            <tr><th>Chapter</th><th>A · Absent</th><th>B · Discovery</th></tr>
+          </thead>
+          <tbody>
+            <tr><th>Platform hum</th><td>00:57,592</td><td>00:57.592</td></tr>
+            <tr><th>Ticket gate</th><td>02:03,083</td><td>02:03.083</td></tr>
+            <tr><th>Brake hiss</th><td>02:55,668</td><td>02:55.668</td></tr>
+            <tr><th>Signal bell</th><td>02:58,533</td><td>02:58.533</td></tr>
+            <tr><th>Night train</th><td>03:59,081</td><td>03:59.081</td></tr>
+          </tbody>
+        </table>
+      </details>
+      <p class="note">A local script played the agent on both recordings. To measure how often a skill helps your model, repeat the task with that model.</p>
+    </section>
+
+    <div class="manual">
+      <section id="quickstart" class="wrap">
+        <img class="scene" src="verification/record-replay.webp" width="1800" height="600" alt="The agent works while the engineer records. During replay, the agent sleeps." loading="lazy">
+        <div class="bench">
+          <div>
+            <p class="eyebrow">Quick start · Node.js 22.13 or later</p>
+            <h2>Replay it yourself.</h2>
+            <p>Install the package in your project and replay B. The package includes both tapes. Replay works offline without a model account.</p>
+            <div class="command"><code>npm install -D acp-evals
+npx acp-evals demo --condition discovery</code><button hidden>Copy</button></div>
+            <p>B passes 5/5. Drop the filter to replay both tapes.</p>
+            <div class="command"><code>npx acp-evals demo</code><button hidden>Copy</button></div>
+            <p>Expect exit 1. A passes 4/5. Its timestamps use commas before the milliseconds. WebVTT requires periods. B still passes 5/5.</p>
+            <h3>Did A miss anything else?</h3>
+            <p>Compare the checks side by side. The matrix shows the same failure and exits with code 1.</p>
+            <div class="command"><code>npx acp-evals demo --matrix</code><button hidden>Copy</button></div>
+            <p>To change a check, copy the example to a new directory. If <code>regrade</code> already exists, choose another name and use it below.</p>
+            <div class="command"><code>npx acp-evals demo --copy regrade</code><button hidden>Copy</button></div>
+          </div>
+          <div>
+            <p class="eyebrow">Change the check</p>
+            <h2>Ignore the commas.</h2>
+            <div class="excerpt">
+              <span>Excerpt · <code>regrade/chapters.acp-evals.mjs</code></span>
+              <pre><code>export default <b>skill</b>(
+  './skills/chapters/SKILL.md',
+  [<b>scenario</b>(prompt, {
+    id: 'chapters',
+    fixtures: './fixtures',
+    conditions: [
+      'absent', 'discovery'
+    ]
+  }, [
+    <b>agent</b>('reel', [
+      unchanged('takes.csv'),
+      header, titles, timing,
+      <mark><span class="removed">// </span>timestamps,</mark>
+    ])
+  ])]
+);</code></pre>
+              <a href="#deck">Tape switch ↑</a>
+              <strong class="included">5 checks · A fails</strong>
+              <strong class="removed">4 checks · both pass</strong>
+            </div>
+            <p>In <code>regrade/chapters.acp-evals.mjs</code>, delete the highlighted line containing <code>timestamps,</code> and replay the same bundle.</p>
+            <div class="command"><code>npx acp-evals --cwd regrade <span>--from reel-e0f8.acp-bundle</span></code><button hidden>Copy</button></div>
+            <p><strong>Both pass 4/4.</strong> The other checks cover the unchanged CSV, WebVTT header, five titles in order and exact cue times. Keep the format check for WebVTT.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section id="plan" class="wrap bench">
+      <div>
+        <p class="eyebrow">Change the instructions</p>
+        <h2>Can you reuse both?</h2>
+        <p>Add the sentence below to <code>regrade/skills/chapters/SKILL.md</code>. Flip the switch to see which recording still matches.</p>
+        <label class="control edit">
+          <span>Add to the skill <code>Double-check every timestamp.</code></span>
+          <input id="skill" type="checkbox" role="switch" autocomplete="off">
+          <span aria-hidden="true" class="rocker"><b>On</b><b>Off</b></span>
+        </label>
+        <div class="plan" aria-live="polite" aria-atomic="true">
+          <p>A · Absent <b>Ready</b></p>
+          <p>B · Discovery <b class="original">Ready</b><b class="changed">Stale</b></p>
+          <p class="original"><strong>0 sessions needed.</strong> Only the grader changed. Both recordings still match the inputs.</p>
+          <p class="changed"><strong>1 session needed.</strong> Only B saw the skill. Its old recording can’t show how the agent would handle that new instruction. A’s inputs stayed the same.</p>
+        </div>
+      </div>
+      <div class="next">
+        <img width="280" height="280" src="verification/tangled.png" loading="lazy" alt="">
+        <h3>Check the plan</h3>
+        <p>Use trusted projects only. A plan loads local code and starts no model sessions.</p>
+        <div class="command"><code>npx acp-evals --cwd regrade <span>--from reel-e0f8.acp-bundle</span> --plan</code><button hidden>Copy</button></div>
+        <p>After the edit, expect <strong>ready</strong> for A and <strong>stale</strong> for B. The demo can only replay the recordings. If the plan says the <code>reel</code> command is unavailable, undo the skill edit to replay both tapes.</p>
+        <a class="cta" href="#author">Test your own skill ↓</a>
+      </div>
+    </section>
+
+    <div class="manual">
+      <section id="author" class="wrap bench">
+        <div>
+          <p class="eyebrow">Your first eval · Show notes</p>
+          <h2>Who mixed the track?</h2>
+          <p>Your studio credits the mix engineer in every release. Will the agent include the credit if the prompt leaves it out?</p>
+          <p>Save these three files in the project where you installed <code>acp-evals</code>. Keep them outside <code>regrade</code>. If you already have a config, add <code>studio</code> to its <code>agents</code> map.</p>
+          <h3><code>skills/notes/SKILL.md</code></h3>
+          <div class="command file"><code>---
+name: notes
+description: Write show notes for our studio.
+---
+
+Include “Mixed by Ada Chen” in every release.</code><button hidden>Copy</button></div>
+          <h3><code>acp-evals.config.mjs</code></h3>
+          <div class="command file"><code>import { defineConfig } from 'acp-evals';
+
+export default defineConfig({
+  budget: { sessions: 2 },
+  agents: {
+    studio: {
+      command: 'cursor-agent acp',
+      model: 'grok-4.7[context=256k,reasoning_effort=high,fast=true]'
+    }
+  }
+});</code><button hidden>Copy</button></div>
+        </div>
+        <div>
+          <p class="eyebrow">One prompt · Two conditions</p>
+          <h2>Check the credit.</h2>
+          <p>Use the same prompt with and without the skill. Check the title and the credit in the file the agent writes.</p>
+          <h3><code>notes.acp-evals.mjs</code></h3>
+          <div class="command file"><code>import { agent, scenario, skill } from 'acp-evals';
+import { hasText } from 'acp-evals/scorers';
+
+const prompt = 'Write show notes for Night Train in notes.md.';
+const conditions = ['absent', 'discovery'];
+
+export default skill('./skills/notes/SKILL.md', [
+  scenario(prompt, { conditions }, [
+    agent('studio', [
+      hasText({
+        file: 'notes.md',
+        includes: ['Night Train', 'Mixed by Ada Chen']
+      })
+    ])
+  ])
+]);</code><button hidden>Copy</button></div>
+          <h3>Preview the two trials</h3>
+          <div class="command"><code>npx acp-evals notes --plan</code><button hidden>Copy</button></div>
+          <p>Look for <code>absent</code> and <code>discovery</code>. Only the second trial gets the skill. On the first plan, <code>missing</code> means you have no recordings yet. The plan lists two sessions and starts neither.</p>
+          <p>You can plan even if the Cursor command is unavailable. Before a live run, set <code>command</code> to your Agent Client Protocol (ACP) adapter and <code>model</code> to a model ID it offers. Live runs need model access and can cost money.</p>
+          <a class="cta" href="https://github.com/3rd-Eden/acp-evals/blob/main/docs/authoring.md">Authoring guide ↗</a>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><svg aria-hidden="true"><use href="#tape"/></svg> acp-evals</a>
+      <nav aria-label="More on GitHub">
+        <a href="#author">Example</a>
+        <a href="https://github.com/3rd-Eden/acp-evals/blob/main/docs/reference.md">Reference</a>
+        <a href="https://github.com/3rd-Eden/acp-evals">GitHub ↗</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
