@@ -1,5 +1,7 @@
 # Maintenance audit, 7 December 2026
 
+> Historical review. The examples, commands and findings refer to the earlier checkout. See the [v3 reference](reference.md) for current behavior.
+
 The audited prototype has one trial execution path. A caller awaits `runTrial(options)` for one model or `runSuite(suite, options)` for a matrix. The same runner handles cancellation and deadlines in both cases.
 
 | Responsibility | Owner after cleanup | Eval-specific code we keep |
@@ -31,6 +33,6 @@ A local peer completed a trial through the public `acpx/runtime` API in version 
 
 ## Verification
 
-All 35 tests passed on macOS arm64 with Node 22.13.0, 24.9.0, and 26.14.0. Linux and Windows process-tree execution remain unverified. The offline suite exercises the packed CLI, real ACP negotiation, concurrent runs, interruption and resume, reporter failures, and saved-result grading. Three pre- and post-migration plans matched, including a nested skill fixture with symlinks and excluded directories. JSON reports matched for three archived result directories. Seven recorded model trials reproduced their original grades, observed tool calls, and artifact assertions with zero new inference calls. The skills project’s delivery grader also passed all eleven assertions against the replayed generator output. See [the recorded trials](verification/README.md).
+All 35 tests passed on macOS arm64 with Node 22.13.0, 24.9.0, and 26.14.0. Linux and Windows process-tree execution remain unverified. The offline suite exercises the packed CLI, real ACP negotiation, concurrent runs, interruption and resume, reporter failures, and saved-result grading. Three pre- and post-migration plans matched, including a nested skill fixture with symlinks and excluded directories. JSON reports matched for three archived result directories. Seven recorded model trials reproduced their original grades, observed tool calls, and artifact assertions with zero new inference calls. The skills project’s delivery grader also passed all eleven assertions against the replayed generator output. See [the recorded trials](https://github.com/3rd-Eden/acp-evals/blob/253529001f4fcdbb0c6fc7ce42fada57b46c9f4e/docs/verification/README.md).
 
 The remaining report code computes evaluator outcomes. For example, an absent arm can fail its artifact assertion and still meet the suite’s quality gate. A missing token count stays unknown. A setup failure makes the result incomplete. A presentation dependency receives those outcomes after the evaluator has determined them.

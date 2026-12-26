@@ -1,0 +1,20 @@
+{
+  "source": "Two local ACP sessions with a scripted agent. No model or paid service took part.",
+  "seed": "e0f8ffd3cd690b31ec84862f777636ad6d3006bfa4c91d015345315c746a05a6",
+  "takes": "Use the first five unsigned 16-bit words of this random seed in big-endian order as take lengths in milliseconds. Use the first word in hexadecimal as the reel ID.",
+  "observations": [
+    "The peer reads takes.csv, writes chapters.vtt and reads the file back. Its default template uses a comma before milliseconds.",
+    "With the skill installed, the peer also lists the skills and reads chapters/SKILL.md. The time template in that file selects a period.",
+    "Removing the timestamps rule changes the grades. The first file still contains invalid WebVTT timestamps."
+  ],
+  "reproduce": [
+    "npm install -D acp-evals",
+    "npx acp-evals demo --condition discovery",
+    "npx acp-evals demo --copy regrade",
+    "npx acp-evals --cwd regrade --from reel-e0f8.acp-bundle",
+    "The first replay of both recordings exits with code 1. The comma fails the timestamp check.",
+    "Open regrade/chapters.acp-evals.mjs. Remove the line that contains only \"timestamps,\" and save the file.",
+    "npx acp-evals --cwd regrade --from reel-e0f8.acp-bundle",
+    "Both recordings now pass all four remaining checks. The recorded files did not change."
+  ]
+}

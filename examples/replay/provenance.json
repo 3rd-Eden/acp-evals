@@ -1,0 +1,40 @@
+{
+  "source": "Archived Cursor ACP runs with Grok 4.7 and acpx 0.23.0, captured on 2026-12-07 UTC.",
+  "archive_projection": [
+    "The archive contains both completed receipt attempts. Only a descriptor survives for the interrupted attempt. The archive excludes stderr and separate grade files.",
+    "Removes available_commands_update rows containing unrelated installed command and skill catalogs and agent_thought_chunk rows containing internal reasoning. Retains all agent_message_chunk rows and all tool actions and statuses.",
+    "Removes the authentication catalog and alternate model catalogs from handshake responses, retaining protocol version, configured model values and session IDs.",
+    "Replaces absolute temporary workspace prefixes in events.jsonl and run.json with consistent /recorded-workspaces placeholders. Redacts the local account name in the receipt baseline ls output.",
+    "For the replay schema, run.json carries a suite-attempt binding and explicit null allowed_tools. The interrupted receipt attempt is retained as a suite manifest descriptor only.",
+    "The seal records the originally empty receipt baseline workspace so it can be restored when the snapshot is replayed after checkout."
+  ],
+  "recordings": [
+    {
+      "result": "receipt/run-20261207003412-aeb5a8/receipt__target__absent__r1/attempt-2",
+      "original_events_sha256": "ec10323857925c2f56e68e088e5592a349902c013a24b5240a7b3d2f1d00f6cb",
+      "archived_recording_id": "4f7fed4ca9606786f042bce02bc516934e613483f53cda675bc43a37640cab49",
+      "archived_events_sha256": "60aef174e47e647707de9809ada59c4f7146286c5da2a3b63374d4f23deb582f",
+      "started_at": "2026-12-07T00:39:01.488Z",
+      "ended_at": "2026-12-07T00:39:50.810Z",
+      "archived_checks_passed": 0,
+      "archived_checks_total": 1
+    },
+    {
+      "result": "receipt/run-20261207003412-aeb5a8/receipt__target__present__r1/attempt-1",
+      "original_events_sha256": "db0023e7c5f151d476a0020b7ae2cfbf13838bf3aa127abe79bc77a1061a4f79",
+      "archived_recording_id": "c43a02ce9fe8500f7e60ed7196a6f51c0f8384b50f68ac9e1c90a3cdea5e5d8f",
+      "archived_events_sha256": "e581fef4af5ce9f8dc1923f876d1f261948a8c882398862e86140b928c26195f",
+      "started_at": "2026-12-07T00:39:50.817Z",
+      "ended_at": "2026-12-07T00:40:21.568Z",
+      "archived_checks_passed": 1,
+      "archived_checks_total": 1
+    }
+  ],
+  "bundle_projection": [
+    "This bundle imports the sanitized archive described above. Original event hashes refer to the unredacted source. The archived recording IDs identify the verified sanitized inputs to this conversion.",
+    "Each v3 original tree is reconstructed from the archived fixture and instructions. Each final tree comes from the verified workspace, including the sealed empty receipt control.",
+    "All archived ACP events are retained. The v3 store replaces the recorded workspace prefix with <workspace>. Turn text joins all assistant text chunks. Without message IDs a separate final reply is unknown.",
+    "Duration converts archived elapsed_seconds to milliseconds. Tool calls count visible ACP starts. Unreported token and cost data remain unknown. No calls were visible for receipt present.",
+    "The receipt control selected attempt 2. Attempt 1 was interrupted. Only its descriptor survives, recorded as failed with no usage readings."
+  ]
+}

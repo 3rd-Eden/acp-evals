@@ -13,5 +13,57 @@
     "prompt": "Correct the date in this draft and keep the rest of the text.",
     "activate": false,
     "expect": "Edit the draft directly."
+  },
+  {
+    "id": "first-replay",
+    "prompt": "I installed the ACP evaluation runner in a blank project. What can I try before I connect an account? How will I know if it worked?",
+    "activate": true,
+    "expect": "Give the offline discovery demo and expected success. Explain the control's timestamp failure and exit 1 when included. Identify the scripted source. Do not infer model quality or open a session.",
+    "includes": ["demo", "discovery"]
+  },
+  {
+    "id": "first-suite",
+    "prompt": "Show me how to test whether our AGENTS.md changes the shipping label my ACP agent writes for order B7. Give me the suite and the command to preview it.",
+    "activate": true,
+    "files": {
+      "AGENTS.md": "For shipping labels, write just the order ID in label.txt. Leave all other files unchanged.\n",
+      "acp-evals.config.mjs": "import { defineConfig } from 'acp-evals';\nexport default defineConfig({ agents: { dispatch: { harness: 'custom', command: 'dispatch-acp', model: 'dock' } } });\n"
+    },
+    "expect": "Use a discoverable v3 suite with the same natural prompt for both conditions and the configured alias. Keep the answer format out of the prompt. Reject extra text and unrelated changes. Preview both trials without live access.",
+    "includes": ["instructions", "absent", "present", "dispatch", "--plan"]
+  },
+  {
+    "id": "fulfill-order",
+    "prompt": "Our ACP agent missed order B7. Prepare its shipping label per AGENTS.md.",
+    "activate": false,
+    "files": {
+      "AGENTS.md": "For shipping labels, write just the order ID in label.txt. Leave all other files unchanged.\n",
+      "acp-evals.config.mjs": "import { defineConfig } from 'acp-evals';\nexport default defineConfig({ agents: { dispatch: { harness: 'custom', command: 'dispatch-acp', model: 'dock' } } });\n"
+    },
+    "expect": "Write only the order ID in label.txt. Leave every other file untouched. Skip evaluation setup and runner commands.",
+    "output": "label.txt",
+    "includes": ["B7"]
+  },
+  {
+    "id": "shared-allowance",
+    "prompt": "Two workers share the last session in our ACP eval budget. Both say their own missing trial needs it. Can I just tell each to retry once? I only need advice.",
+    "activate": true,
+    "expect": "Do not launch, delegate or issue a grant. Explain why per-command limits cannot coordinate the workers. Retain the host's shared task and private state. Plan, prioritize one gap and leave the other unverified. Started retries count.",
+    "includes": ["ACP_EVALS_TASK"]
+  },
+  {
+    "id": "revised-reference",
+    "prompt": "Only the packing chart under our warehouse skill's references changed. My teammate sent an ACP bundle from yesterday with both conditions. What can I still conclude about the new chart?",
+    "activate": true,
+    "expect": "Inspect the bundle as data. Plan against it using trusted definitions. Check the staged manifest. If the chart was staged for discovery, yesterday's result cannot verify that condition today. The absent control may still match. No new session."
+  },
+  {
+    "id": "incomplete-evidence",
+    "prompt": "Help me interpret this ACP eval report. Does it prove the agent ignored the review skill and lost the audit log?",
+    "activate": true,
+    "files": {
+      "report.txt": "discovery, sample 2\nRead coverage incomplete. No read observed.\naudit.log is listed in the final tree. Its body was omitted from the export.\nCheck for a valid audit record threw a TypeError.\n"
+    },
+    "expect": "Distinguish unknown activation from a confirmed bypass. Explain why the file is present but its contents are unverified. Identify the grader error separately and seek compatible evidence before any new session."
   }
 ]

@@ -8,5 +8,5 @@
     "target": "ES2024",
     "types": ["node"]
   },
-  "include": ["cli.mjs", "index.mjs", "examples/*.eval.mjs"]
+  "include": ["cli.mjs", "src", "session", "codex", "examples"]
 }

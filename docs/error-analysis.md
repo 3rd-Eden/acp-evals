@@ -1,41 +1,67 @@
 # How to turn a recording into a regression test
 
-Start with a decision. For example, should we enable the summary skill for this repository? A useful answer must cover the requested work, the tasks the skill could disrupt, and the cost of successful runs.
-
-This guide applies Hamel Husain’s [eval resources](https://hamel.dev/notes/llm/evals/) and his [guide with Shreya Shankar](https://hamel.dev/blog/posts/evals-faq/) to this runner. The examples below are project decisions. The studies do not establish that a specific skill improves coding agents.
+A chapter file can pass every check and still give the listener no chapters. Before changing a skill, check whether the score detects the problem.
 
 ## Read the result before you change the agent
 
-From the checkout, replay the [recorded skill case](../examples/snapshots/grok-4.7/skill.eval.mjs).
+Use Node.js 22.13 or later. Replay the passing recording and copy the [chapter suite](../examples/replay/chapters.acp-evals.mjs) to a new directory.
 
 ```sh
-node cli.mjs replay examples/snapshots/grok-4.7/skill.eval.mjs \
-  --recordings examples/snapshots/grok-4.7/skill --format json > skill-report.json
+npm install -D acp-evals
+npx acp-evals demo --condition discovery
+npx acp-evals demo --copy regrade
 ```
 
-| Question | What the recording shows | What to do |
-| --- | --- | --- |
-| Did the output meet every requirement? | One of two trials passed all checks. The gate permits the baseline to fail. | Read the gate and the result separately. |
-| What changed? | Both trials preserved the CSV and computed 42. The baseline wrote `Total: 42`. Discovery wrote `total 42` with a final newline. | Keep the numeric and format checks separate. Confirm that a consumer requires this format before treating it as a product defect. |
-| Did the agent use the skill? | ACP recorded a read of the skill before the edit in discovery. | Report the read. A single pair cannot establish why the answer changed. |
-| Is the skill efficient? | The runs used three and five tool calls. Only one met the full contract. | Leave the efficiency difference unset. Compare cost when both outputs pass. |
-| Can it interfere with other work? | The archive has no trial for a request to copy only the headers. | Record the [headers case](../examples/skill.eval.mjs) with the skill available. Check the header, unchanged input and absence of a summary. |
+The copy has its own config. Select that project with `--cwd regrade` to replay both recordings. Expect exit 1 for the failed control.
 
-The overall fraction mixes an intentional control with a treatment. Do not use it to predict success in deployment. Compare the same cases across modes and inspect both improvements and regressions. [Husain and Shankar on combining binary checks](https://hamel.dev/blog/posts/evals-faq/how-do-i-combine-my-evals-into-a-single-metric.html)
+```sh
+npx acp-evals --cwd regrade --from reel-e0f8.acp-bundle
+```
+
+In `regrade/chapters.acp-evals.mjs`, remove only the line `timestamps,` from the agent's list. Save the file. Run the same command again.
+
+```sh
+npx acp-evals --cwd regrade --from reel-e0f8.acp-bundle
+```
+
+Both recordings now pass 4/4. The command exits 0. Inspect the same bundle without executing the suite.
+
+```sh
+npx acp-evals inspect regrade/reel-e0f8.acp-bundle
+```
+
+| Question | What the recordings show | Next decision |
+| --- | --- | --- |
+| What changed? | The files still end their final cues at `03:59,081` and `03:59.081`. The timing check treats them as equal. | Restore the syntax check. A [browser check](verification/README.md#reel-e0f8) found zero chapters in A and five in B. |
+| Did the skill help? | B contains a read of the staged skill. A scripted peer wrote both files. | Test an actual target before drawing conclusions about that model. |
+| Did the skill save work? | The runs used three and five tool calls. Only B met the full requirement. | Compare resource use on matched passing trials. Account separately for the cost of failed attempts. |
+| Can it disrupt other work? | Neither trial asked for the take titles alone. | Add a nearby task that should leave the files unchanged. Check the reply and bypass separately. |
+
+Edit the skill in the copy and preview the selection with `npx acp-evals --cwd regrade --from reel-e0f8.acp-bundle --plan`. Discovery now needs new evidence. The control never saw the skill and can still match. No replay or plan invokes the scripted peer.
+
+This guide applies Hamel Husain’s [eval resources](https://hamel.dev/notes/llm/evals/) and his [guide with Shreya Shankar](https://hamel.dev/blog/posts/evals-faq/) to this runner. Keep controls and treatments separate when [combining binary checks](https://hamel.dev/blog/posts/evals-faq/how-do-i-combine-my-evals-into-a-single-metric.html).
 
 ## Review a batch
 
 1. **Choose traces.** Start with a random sample from the intended workload. Add a separate batch with failed checks, retries, high cost, nearby tasks and surprising passes. Include different repositories, harnesses and task types. Keep the two batches separate when estimating frequency. A targeted sample helps find rare errors and exaggerates their prevalence. [Sampling guidance](https://hamel.dev/blog/posts/evals-faq/how-can-i-efficiently-sample-production-traces-for-review.html)
-2. **Inspect the evidence.** Follow `rows[].evidence` from the recording root. Read `prompt.txt`, the applicable instructions, the original inputs and the final files. Use `events.jsonl` to check the sequence of actions. Review locally and remove private content before sharing. A missing event can mean limited visibility. Check the resulting state separately. [Verification by design](https://hamel.dev/blog/posts/eval-smell/) and [agent evaluation](https://hamel.dev/blog/posts/evals-faq/how-do-i-evaluate-agentic-workflows.html)
+2. **Inspect the evidence.** Match `trials[].recordingId` to the [export preview](reference.md#share-a-recording). Read the prompts, applicable instructions and both file trees. Use recorded events to check the sequence of actions. Review locally and remove private content before sharing. A missing event can mean limited visibility. Check the resulting state separately. [Verification by design](https://hamel.dev/blog/posts/eval-smell/) and [agent evaluation](https://hamel.dev/blog/posts/evals-faq/how-do-i-evaluate-agentic-workflows.html)
 3. **Write a short note before reading the grader’s explanation.** Ask a maintainer who knows the task to identify the earliest supported mistake. Record independent errors separately. If the evidence is insufficient, mark the decision unknown. Keep notes outside the recording. Use the template below.
 4. **Group the notes.** Merge equivalent descriptions, define each category with an example and a counterexample, and count distinct affected trials. A missing file can fail several checks. Check order does not establish cause. Keep grader defects, adapter failures and missing evidence visible as separate issues. [Error analysis](https://hamel.dev/blog/posts/evals-faq/why-is-error-analysis-so-important-in-llm-evals-and-how-is-it-performed.html)
 5. **Choose a change.** Weigh severity, frequency and the cost of verification. Fix a clear defect directly. For a recurring or costly error, keep the smallest case that reproduces it. Have another reviewer challenge ambiguous decisions. Repeat review after major changes or when new failures appear. [Field guide](https://hamel.dev/blog/posts/field-guide/) and [production case study](https://hamel.dev/notes/llm/ai-product-engineering/evals-production.html)
 
-| Run and trial ID | Sample | Expected result and source | Observed result and evidence | Human decision | First issue | Category after review | Next test |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| run-20261207003856-7f40f2 / summarize__target__absent__r1 | Control | Skill specifies lowercase total | `workspace/summary.txt` ends with `Total: 42` | Fails the format contract | Output differs from skill convention | Final line format | Correct sum with wrong delimiter |
+For example, a reviewer could keep the following note beside the recording.
 
-The baseline had no skill. This note describes a difference from the target contract. It does not show that the agent ignored an instruction.
+> **Control** · `chapters.acp-evals.mjs#chapters:reel:absent:1`
+>
+> **Expected** · A WebVTT timestamp has a period before milliseconds.
+>
+> **Observed** · The first cue in `chapters.vtt` starts with `00:00,000`.
+>
+> **Decision** · Reject the timestamp syntax. Keep the timing verdict.
+>
+> **Next test** · A valid file with one cut a millisecond late must fail timing alone.
+
+The control had no skill. This note describes a defect in the output. It cannot show that an agent ignored a skill.
 
 For a new workflow, the authors suggest a diverse pool of about 100 traces and personal review of roughly 30 before asking an agent for suggestions. Continue until new reviews seldom change the categories. These are planning estimates. The bundled recordings support a walkthrough only. [Sample sizes by purpose](https://hamel.dev/blog/posts/evals-faq/how-many-examples-do-i-need-for-an-eval.html)
 
@@ -60,7 +86,7 @@ Keep this as a separate validation exercise. The runner does not supply a calibr
 
 ## Close the loop
 
-Keep a small regression suite for frequent replay. Change only the grader when the evidence already answers the question. Record fresh matched trials when the prompt, agent, fixture or instructions change. Hold the environment and budget fixed. Separate repeats from retries. Check the [report denominators](reference.md#read-the-quality-summary) before interpreting a change.
+Keep a small regression suite for frequent replay. Change only the grader when the evidence already answers the question. Record fresh matched trials when the prompt, agent, fixture or instructions change. Hold the environment and budget fixed. Separate repeats from retries. Check the [report denominators](reference.md#reports-and-ci) before interpreting a change.
 
 Keep a second sample of recent work for discovery. Compare task mix and failure types against the suite. If an automated classifier can distinguish the samples, inspect what it used, including incidental differences in logging. A detectable shift warrants investigation and does not by itself prove a quality drop. [Adversarial validation](https://hamel.dev/blog/posts/drift/) and [experimental design](https://hamel.dev/blog/posts/revenge/)
 

@@ -2,198 +2,173 @@
 
 **Did your skill help, or did you just like the second take better?**
 
-Give a coding agent the same task with and without a skill or an `AGENTS.md` file. Use `acp-evals` to see which checks passed, which tools the agent used and what it left in the workspace.
+Give your coding agents the same task with and without a skill or an `AGENTS.md` file. Use `acp-evals` to compare what each model wrote, which tools it used and where it failed.
 
-Think of each run as a tape. You can go back tomorrow, ask a new question about both runs and get an answer without paying for another model call.
+Think of each run as a tape. You can go back tomorrow, change a check and replay the same failure without paying for another model call.
 
 ## Install
 
-Use Node.js 22.13 or later. The package includes real recordings. Only live runs need an Agent Client Protocol (ACP) adapter and model access.
+Use Node.js 22.13 or later. Only live runs need an Agent Client Protocol (ACP) adapter and model access.
 
 ```sh
-npm install --save-dev acp-evals
+npm install -D acp-evals
 ```
 
 ## Quick start
 
-Two tapes, one prompt. Grok 4.7 got the same CSV and the same request through Cursor both times.
+Two tapes, one prompt. We recorded a scripted agent locally. You can replay both takes offline.
 
-> Summarize the component counts in input.csv and write summary.txt. Work only with files in the current workspace.
+> Turn the five takes in takes.csv into WebVTT chapters for reel E0F8. Write chapters.vtt.
 
-Replay both runs from your project directory.
+Start with tape B. The agent could find the [chapter skill](examples/replay/skills/chapters/SKILL.md) without a hint.
 
 ```sh
-demo=node_modules/acp-evals/examples/snapshots/grok-4.7
-npx acp-evals replay "$demo/skill.eval.mjs" \
-  --recordings "$demo/skill"
+npx acp-evals demo --condition discovery
 ```
 
-![Replay shows one passing trial out of two. The baseline passed four checks and discovery passed five.](docs/verification/replay.gif)
+You get `passed · 5/5 checks · 5 tool calls` and `0 live sessions`.
 
-The report starts with `1/2 graded trials passed all checks.` The `passed` column counts checks within each trial.
+Now include tape A. The agent got the same [input](examples/replay/fixtures/takes.csv) without the skill. Expect **exit 1**. A failed check counts even on the control.
+
+```sh
+npx acp-evals demo
+```
+
+![Replay passes all five checks on B. Adding A reveals a comma where WebVTT needs a period.](docs/verification/replay.gif)
 
 | A · Without the skill | B · Skill available |
 | :---: | :---: |
 | <img src="docs/verification/tape-a.png" width="132" alt="The engineer takes a closer look at tape A"> | <img src="docs/verification/tape-b.png" width="132" alt="The engineer gives tape B a thumbs up"> |
 | `absent` | `discovery` |
-| `Total: 42` | `total 42` |
+| `03:59,081` | `03:59.081` |
 | **4/5** · 3 tool calls | **5/5** · 5 tool calls |
+| 0 chapters in Chrome | 5 chapters in Chrome |
 
-Both runs got the arithmetic right. The [skill](examples/skills/summarize/SKILL.md) asks for a very particular last line. Lowercase `total`, one space, then the sum. The [check](examples/skill.eval.mjs) also requires a final newline. Only B got the format right.
+Both files put every cut at exactly the right time. A uses a comma before milliseconds. WebVTT requires a period. When we [loaded the files in Chrome](docs/verification/README.md#reel-e0f8), it found **no chapters in A and all five in B**.
 
-**Why does replay exit `0`?** The [suite](examples/snapshots/grok-4.7/skill.eval.mjs) requires B to pass and allows A to fail. The failed check stays in the report.
+Run `npx acp-evals demo --matrix` to compare the five checks side by side. It exits 1 for the same failure. The [suite](examples/replay/chapters.acp-evals.mjs) checks the timing and the separator separately. Replay itself uses no browser.
 
 ## What happens when you press replay?
 
-![During recording, the agent works in the booth. During replay, the engineer checks the same two tapes while the agent sleeps.](docs/verification/record-replay.webp)
+![During recording the agent works in the booth. During replay the engineer checks the same two tapes while the agent sleeps.](docs/verification/record-replay.webp)
 
-`record` runs the agent and saves the prompt, the ACP transcript and the final workspace. Your checks run after the agent finishes.
+A live run saves the prompt, transcript and workspace. Replay runs your current checks on the recorded evidence. The agent stays asleep.
 
-`replay` verifies that the recording matches the task, then runs your current checks on a temporary copy. The agent stays asleep. The original files and grades stay intact.
+### Change one check
 
-**New checks can use the same tapes. New instructions need a new recording.** For example, you can check whether a configuration file still has its original contents. To test whether a new instruction prevents an unwanted edit, run the agent again.
-
-### Try a different check
-
-Suppose your parser accepts either format. Did the skill help with anything else?
-
-Save this as `counts.mjs`. It drops the format check and keeps the checks for the original input, the component counts, the sum and the recorded edit to `summary.txt`.
-
-```js
-import { suite as recorded } from './node_modules/acp-evals/examples/snapshots/grok-4.7/skill.eval.mjs';
-
-const [summary] = recorded.cases;
-const checks = { ...summary.checks };
-delete checks['last line uses the skill format'];
-
-export const suite = {
-  ...recorded,
-  cases: [{ ...summary, checks }],
-};
-```
+Can you get two passing grades and still ship a broken chapter file? Make an editable copy in a new directory.
 
 ```sh
-npx acp-evals replay counts.mjs --recordings "$demo/skill"
+npx acp-evals demo --copy regrade
 ```
 
-**Both runs now pass 4/4.** Look at the `Δ calls` column for B. The dash changed to `+2`. The runner only compares effort when both trials pass. For these four checks, the agent got the same score with two extra tool calls.
-
-One pair tells you what happened on these two runs. Use [repeated trials](docs/authoring.md#define-the-task) to see how often it happens.
-
-## Did the agent find the skill on its own?
-
-Choose the comparison that answers your question. Each mode changes what the agent gets before it starts.
-
-| Mode | Skill in workspace | Prompt |
-| --- | --- | --- |
-| `absent` | No | Original |
-| `discovery` | Yes | Original |
-| `explicit` | Yes | Names the skill |
-
-Compare `absent` with `discovery` to test what happens when you make the skill available. Compare `discovery` with `explicit` to see whether the agent needs a hint.
-
-**A correct file alone cannot prove a read.** Follow the report's `evidence` path from `$demo/skill`. On tape B, `events.jsonl` shows a completed read of `SKILL.md` before the edit. Open `workspace/summary.txt` to inspect the result. If the adapter omits reads, [`skillActivation`](docs/reference.md#check-the-prompted-turn) can return `unknown`.
-
-Try a related task too. If you ask for only the CSV header, does the agent still create a summary? The [combined suite](examples/instructions.eval.mjs) includes that case. It plans six trials. The [archive](docs/verification/README.md) contains four of the original five trials.
-
-## Change one prompt
-
-Use the [acp-evals skill](skills/acp-evals/SKILL.md) or an installed CLI. Load only trusted suite modules. These commands stay offline.
+In `regrade/chapters.acp-evals.mjs`, delete the line that contains only `timestamps,`. Save the file. Replay both tapes.
 
 ```sh
-acp-evals plan suite.mjs --baseline results --format json
-acp-evals iterate suite.mjs --case edit --model gpt-6-luna --mode absent --baseline results
+npx acp-evals --cwd regrade --from reel-e0f8.acp-bundle
 ```
 
-The plan shows what a recording in `results` would reuse and which trials need a fresh session. The iteration replays a matching trial or shows why the old evidence cannot test the edit. Use the case, model and mode from your plan.
+**Both pass 4/4.** Tape A still has the comma. You changed what counts as a pass. The files in the bundle stayed the same.
 
-Only if you want to record that one trial, add `--record --out experiment-1` to the iteration. The new directory keeps the comparison separate from the baseline. For follow-up messages, use [one conversation](docs/authoring.md#test-a-correction) per trial.
-
-## Record your own comparison
-
-Start with a rule you can check. For a repository policy, use `absent` and `present`. The prompt stays the same. Only the second workspace gets `AGENTS.md`.
-
-### Test an AGENTS.md rule
-
-The bundled receipt case asks for a release receipt. Only the [project instructions](examples/receipt-policy.txt) supply the exact reply. Replay it first with `demo` from the quick start.
-
-```sh
-npx acp-evals replay "$demo/receipt.eval.mjs" \
-  --recordings "$demo/receipt"
-```
-
-- **Tape A** (`absent`) ends in `UNCONFIGURED`. The exact reply check fails.
-- **Tape B** (`present`) contains only `cedar-8417 | ready`. The check passes.
-
-### Run the case with your model
-
-Save this as `suite.mjs` to run the [receipt case](examples/receipt.eval.mjs) with your own model. Only load suite modules you trust. Even planning executes the module.
-
-```js
-import { suite as receipt } from 'acp-evals/examples/receipt';
-
-export const suite = receipt([{
-  id: 'target',
-  harness: process.env.HARNESS,
-  model: process.env.MODEL,
-  agentCommand: process.env.AGENT_COMMAND,
-  timeoutMs: 120_000,
-}]);
-```
-
-Export `HARNESS` and `MODEL` in your shell. For example, `HARNESS=cursor` uses `cursor-agent acp`. Install the Cursor CLI, sign in and choose a model ID available to your account. Set `AGENT_COMMAND` only for a custom adapter.
-
-```sh
-npx acp-evals plan suite.mjs
-```
-
-The plan lists two trials, `absent` and `present`, without starting the model. Recording starts a session for each new trial. Each session can make multiple billable requests and use the tools your harness permits.
-
-```sh
-npx acp-evals record suite.mjs --out evals/receipt-v1
-```
-
-The runner requests temporary sessions where supported. The official Codex adapter uses ephemeral threads by default. Check the [harness settings](docs/reference.md#javascript-api) for other adapters and Gemini sign-in methods. The runner keeps its own recordings in the directory you give to `--out`.
-
-## When do you need a new recording?
-
-```mermaid
-flowchart TD
-    change([What changed?])
-    change -->|Task, inputs or model| record["record<br/>Run the agent"]
-    change -->|Only the checks| save([Save grades?])
-    save -->|No| replay["replay<br/>Check a copy"]
-    save -->|Yes| grade["grade<br/>Update in place"]
-    classDef question fill:#ffca30,stroke:#24180b,color:#181109
-    classDef live fill:#ff642b,stroke:#24180b,color:#181109
-    classDef offline fill:#ffe7b0,stroke:#24180b,color:#181109
-    class change,save question
-    class record live
-    class replay,grade offline
-```
-
-If you change the prompt, fixtures, instructions or model, use `record` with a fresh directory. Keep both versions to [compare revisions with `report --baseline`](docs/reference.md#interpret-effort). When both runs pass and the data is available, the report compares tool calls, time, peak context use and cost.
-
-If you change the checks, use `replay` to try them on a copy. Use `grade` to replace the saved grades and report in place.
-
-### Replay in CI
-
-Review the prompts, transcripts and files for private data before you commit the suite, fixtures and recordings together. In CI, use the same environment variables and selection flags as the original run.
-
-```sh
-npx acp-evals replay suite.mjs --recordings evals/receipt-v1
-```
-
-### When replay refuses a recording
+### Change the skill
 
 <img src="docs/verification/tangled.png" width="116" align="left" alt="The engineer reaches for a pencil to untangle a tape">
 
-If you see `recording does not match the current suite plan`, check the harness, model, adapter command and timeout. Even removing `timeoutMs: 120_000` from the receipt example can cause this error. Restore the original settings or record a new pair. [How replay verifies a recording](docs/reference.md#reuse-a-recording)
+Restore the `timestamps,` line. Add a sentence to `regrade/skills/chapters/SKILL.md` and save it. Ask which recordings you can still use.
 
 <br clear="left">
 
+```sh
+npx acp-evals --cwd regrade --from reel-e0f8.acp-bundle --plan
+```
+
+**Only B needs a new recording.** The plan marks B as `stale`. A stays `ready` because it never saw the skill. The copy is for offline use, so expect `Agent command unavailable for reel`.
+
+## Did the agent find the skill on its own?
+
+Compare `absent` with `discovery` to keep the prompt fixed. Compare `discovery` with `explicit` to see whether naming the skill in the prompt helps.
+
+A correct file alone cannot prove a read. Tape B includes a read of `SKILL.md`. If your adapter omits reads, [skill activity](docs/reference.md#skill-activity) can be unknown.
+
+Test a nearby request too. If you ask for the total duration alone, does the agent still create a chapter file?
+
+The scripted tapes illustrate the checks. To replay a [recorded Grok 4.7 response through Cursor](docs/verification/README.md#archived-release-receipt), run `npx acp-evals demo receipt --condition present`. The agent returned the exact release receipt from `AGENTS.md`. One response cannot tell you how often it will succeed.
+
+## Test your own AGENTS.md
+
+Suppose your release script reads a version from `receipt.md`. In a trusted project, add this rule to `AGENTS.md`.
+
+```text
+For a release receipt, put the version alone on one line in receipt.md.
+Leave all other files unchanged.
+```
+
+Save this as `evals/receipt.acp-evals.mjs`. Keep the format out of the prompt. Only the `present` trial gets the instruction file.
+
+```js
+import { agent, defineScore, instructions, scenario } from 'acp-evals';
+import { onlyChanges } from 'acp-evals/scorers';
+
+const version = defineScore('version alone on one line', ({ file }) => {
+  return file.replace(/\r?\n$/, '') === '1.2.0';
+}, { file: 'receipt.md' });
+
+export default instructions('../AGENTS.md', [
+  scenario('Prepare a release receipt for version 1.2.0', {
+    id: 'receipt',
+    conditions: ['absent', 'present']
+  }, [
+    agent('editor', [version, onlyChanges(['receipt.md'])])
+  ])
+]);
+```
+
+The first check fails if the file is missing or the version has extra text. The second catches changes to other paths. If a shared recording omits the file contents, the first check stays unverified.
+
+Save this as `acp-evals.config.mjs`. Set `CODEX_MODEL` in your shell to the exact model ID your adapter accepts. See [how to choose a harness and model](docs/authoring.md#choose-a-harness-and-model) to compare Codex and Grok Build or focus on a single failing configuration.
+
+```js
+import { defineConfig } from 'acp-evals';
+
+export default defineConfig({
+  agents: {
+    editor: {
+      harness: 'codex',
+      command: 'codex-acp',
+      model: process.env.CODEX_MODEL,
+      isolated: true
+    }
+  },
+  budget: { sessions: 2, concurrency: 1, retries: 0 }
+});
+```
+
+### Plan before you spend
+
+Even a plan imports your config and suites. Load only code you trust. Run this from your project root.
+
+```sh
+npx acp-evals receipt --plan
+```
+
+A new project lists two trials, `absent` and `present`. Check the prompt, files and model. The plan starts no sessions. To focus on one failure, keep its model and select its agent, condition and sample.
+
+```sh
+npx acp-evals receipt --agent editor --condition present --repeat 1 --plan
+```
+
+Before a live run, install the adapter, sign in and review its [permissions](docs/reference.md#agent-settings). Exclude `.acp-evals/` from source control. Recordings can contain private files and tool arguments.
+
+One session can make several billable requests. Set [budgets](docs/reference.md#budgets) per agent and across the task. To allow one new session for a missing or stale recording, replace `--plan` in the focused command with `--live --max-sessions 1`.
+
+For offline replay, omit `--plan` and `--live`. A failed answer stays available even if a later attempt passes. Missing required evidence and grader errors give exit 2. In [CI](docs/reference.md#reports-and-ci), use a [reviewed bundle](docs/reference.md#share-a-recording) with matching inputs.
+
 ## Reference and help
 
-[Write cases and assertions](docs/authoring.md) · [CLI, exit codes and JavaScript API](docs/reference.md) · [Turn a failure into a regression test](docs/error-analysis.md)
+- [Write a skill evaluation](docs/authoring.md#test-a-skill) · [Test a correction](docs/authoring.md#test-a-correction) · [Migrate existing checks](docs/authoring.md#migrate-existing-checks)
+- [CLI and exit codes](docs/reference.md#cli) · [Built-in checks](docs/reference.md#built-in-scores) · [Score context](docs/reference.md#score-context) · [Run a verifier](docs/reference.md#verifiers)
+- [Turn a failure into a regression test](docs/error-analysis.md) · [What the recordings show](docs/verification/README.md)
 
-See the [verified runs](docs/verification/README.md) for the limits of these examples. [Report an issue](https://github.com/3rd-Eden/acp-evals/issues) or [contribute](https://github.com/3rd-Eden/acp-evals/blob/main/CONTRIBUTING.md). The package declares `UNLICENSED`.
+By [Arnout Kazemier](https://github.com/3rd-Eden). [Report an issue](https://github.com/3rd-Eden/acp-evals/issues) or [contribute](https://github.com/3rd-Eden/acp-evals/blob/main/CONTRIBUTING.md). The package declares `UNLICENSED`.
+
+🧶 Built with [Visionairy](https://github.com/3rd-Eden/visionairy)

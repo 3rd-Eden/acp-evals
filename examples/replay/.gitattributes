@@ -1,0 +1,4 @@
+# The input identity binds these exact bytes across operating systems.
+AGENTS.md -text
+fixtures/** -text
+skills/** -text
