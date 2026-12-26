@@ -1,5 +1,11 @@
 # acp-evals
 
+## 3.0.1
+
+### Patch Changes
+
+- adbc9fb: Declare the MIT license in the package metadata and include the license text in the npm archive.
+
 ## 3.0.0
 
 ### Major Changes
