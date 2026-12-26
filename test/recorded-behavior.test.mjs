@@ -98,7 +98,7 @@ describe('Reel E0F8', { concurrency: true }, function reel() {
     );
     assert.deepEqual(
       copy.recordings.map(record => record.calls),
-      saved.recordings.map(record => record.calls)
+      saved.recordings.map(record => record.calls.map(call => ({ ...call, source: 'tool_call' })))
     );
   });
 

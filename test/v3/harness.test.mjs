@@ -189,6 +189,11 @@ describe('ACP harness controls', { concurrency: true }, function harness() {
     await invoke('export', '--out', bundle);
     const { evidence } = JSON.parse(await readFile(bundle, 'utf8')).recordings[0];
     assert.deepEqual(
+      evidence.activity.workspace.observations,
+      evidence.activity.observations.map(item => ({ ...item, path: root + item.path }))
+    );
+    assert.ok(evidence.activity.workspace.coverage.every(item => !item.complete));
+    assert.deepEqual(
       evidence.activity.observations.map(item => item.path),
       ['SKILL.md', 'references/check.md']
     );
@@ -209,6 +214,97 @@ describe('ACP harness controls', { concurrency: true }, function harness() {
     assert.equal((await invoke('--from', bundle)).summary.replayed, 1);
   });
 
+  test('instruction and fixture reads stay distinct across turns, absent controls and replay', async function staged(t) {
+    const path = 'tools/release/SKILL.md';
+    const { cwd, invoke, write } = await setup(
+      t,
+      '',
+      {
+        deniedWrite: 'receipt.txt',
+        turns: [
+          [
+            {
+              sessionUpdate: 'tool_call',
+              kind: 'read',
+              title: 'read',
+              toolCallId: 'instructions',
+              status: 'completed',
+              rawInput: { path: 'AGENTS.md' },
+              locations: [{ path: './AGENTS.md' }]
+            }
+          ],
+          [
+            {
+              sessionUpdate: 'tool_call',
+              kind: 'execute',
+              title: 'check instructions',
+              toolCallId: 'chain',
+              status: 'failed',
+              locations: [{ path: 'release/SKILL.md' }],
+              rawInput: { command: "cat './release/SKILL.md' && head -c 10 other/SKILL.md && false" },
+              _meta: {
+                terminal_info: { terminal_id: 'chain', cwd: 'tools' },
+                terminal_output_delta: { terminal_id: 'chain', data: skill + '\nOnly this ' },
+                terminal_exit: { terminal_id: 'chain', exit_code: 1 }
+              }
+            }
+          ]
+        ]
+      },
+      { local: { harness: 'fixture', completeReadCoverage: true } }
+    );
+    await Promise.all([
+      write('AGENTS.md', 'Follow the release guide.'),
+      write(
+        'release.acp-evals.mjs',
+        `import {agent,scenario,instructions,defineScore} from 'acp-evals'
+        import {readFixture} from 'acp-evals/scorers'
+        const score = defineScore('fixture read', ({activity,activation,calls}) => {
+          const reads = activity.workspace.observations
+          const last = reads.at(-1)
+          return activation === 'not_applicable' && !activity.observations.length &&
+            last.path === '${path}' && last.outcome === 'succeeded' && last.turn === 2 &&
+            last.callId === 'chain' && last.lines[0] === calls.at(-1).lines[0] &&
+            calls.at(-1).source === 'tool_call' &&
+            calls[0].source === 'fs/write_text_file' && calls[0].status === 'failed'
+        })
+        export default instructions('AGENTS.md', [
+          scenario(['Prepare', 'Check'], {conditions:['present','absent'], fixtures:{
+            '${path}': 'release/SKILL.md',
+            'tools/other/SKILL.md': {text: 'Only this guide applies to the mobile team. Send the test report to engineering.'},
+            'notes.txt': {text: 'No changes.'}
+          }}, [agent('local', [score,readFixture('${path}'),readFixture('AGENTS.md',{when:['present']}),
+             readFixture('notes.txt',{expected:false})])])
+        ])`
+      )
+    ]);
+    assert.equal((await invoke('--live')).summary.live, 2);
+    const bundle = join(cwd, 'instructions.acp-bundle');
+    await invoke('export', '--out', bundle);
+    const { recordings } = JSON.parse(await readFile(bundle, 'utf8'));
+    for (const { condition, evidence } of recordings) {
+      const { observations, coverage } = evidence.activity.workspace;
+      const reads = observations.map(item => [item.path, item.turn, item.callId]);
+      const expected = [[path, 2, 'chain']];
+      if (condition === 'present') expected.unshift(['AGENTS.md', 1, 'instructions']);
+      assert.deepEqual(reads, expected);
+      assert.deepEqual(
+        coverage.filter(item => !item.complete),
+        [{ action: 'read', path: 'tools/other/SKILL.md', turn: 2, complete: false }]
+      );
+      assert.deepEqual(
+        coverage.filter(item => item.path === 'notes.txt'),
+        [1, 2].map(turn => ({ action: 'read', path: 'notes.txt', turn, complete: true }))
+      );
+      assert.equal(coverage.length, condition === 'present' ? 8 : 6);
+    }
+    const replays = await Promise.all([invoke(), invoke('--from', bundle)]);
+    for (const result of replays) {
+      assert.equal(result.summary.replayed, 2);
+      assert.equal(result.summary.live, 0);
+    }
+  });
+
   test('paths, matching content and attribution must belong to the same completed call', async function ambiguous(t) {
     const updates = [];
     for (const [id, path, data, status] of [
@@ -216,6 +312,7 @@ describe('ACP harness controls', { concurrency: true }, function harness() {
       ['elsewhere', root + 'SKILL.md', skill, 'completed'],
       ['suffix', root + 'SKILL.md.bak', skill, 'completed'],
       ['prefix', root + 'SKILL.md', skill.slice(0, 20), 'completed'],
+      ['head', root + 'SKILL.md', skill.slice(0, 20), 'completed'],
       ['command', root + 'SKILL.md', undefined, 'completed'],
       ['pending', root + 'SKILL.md', skill, 'pending'],
       ['mismatch', root + 'SKILL.md', skill, 'completed'],
@@ -223,7 +320,8 @@ describe('ACP harness controls', { concurrency: true }, function harness() {
     ]) {
       updates.push({
         sessionUpdate: 'tool_call',
-        kind: 'execute',
+        kind: id === 'head' ? 'read' : 'execute',
+        locations: id === 'head' ? [{ path }] : [],
         title: 'cat',
         toolCallId: id,
         status,
@@ -237,7 +335,9 @@ describe('ACP harness controls', { concurrency: true }, function harness() {
     }
     const { invoke } = await setup(
       t,
-      `defineScore('unverified',({reply,activation})=>reply===null && activation==='unknown')`,
+      `defineScore('unverified',({reply,activation,activity})=>reply===null && activation==='unknown' &&
+        !activity.workspace.observations.length &&
+        activity.workspace.coverage.some(item => item.path === '${root}SKILL.md' && !item.complete))`,
       { updates },
       { local: { harness: 'fixture', completeReadCoverage: true } }
     );

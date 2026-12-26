@@ -40,6 +40,7 @@ const revision = {
     contains: 'hasText',
     within: 'onlyChanges',
     invoked: 'ranScript',
+    fixtureRead: 'readFixture',
     read: 'readReference',
     activation: 'skillUsed',
     calls: 'toolCalls',
@@ -76,20 +77,20 @@ export default defineConfig({
       completeReadCoverage:false, isolated:false, multiAgent:false}
   },
   budget:{sessions:10,concurrency:2,retries:0}, taskBudget:{sessions:10,concurrency:2},
-  scores:[packages], verifiers
+  scores:[packages], verifiers:[verifiers]
 })
 `;
 const shared = `import {defineScore,readText,readBytes,readJson} from 'acp-evals'
 import * as checks from 'acp-evals/scorers'
 
-export const packages = defineScore('release packages', async ({workspace,file}) => {
+export const packages = [[defineScore('release packages', async ({workspace,file}) => {
   const [release, bytes, receipt] = await Promise.all([
     readText(workspace,'release.txt'),readBytes(workspace,'release.txt'),readJson(workspace,'receipt.json')
   ])
   if (release.status==='unavailable') return {status:'unverified', reason:release.message}
   return bytes.status==='ok' && receipt.status==='ok' && release.value===file && file==='api\\nweb\\n' &&
     bytes.value.length===8 && receipt.value.count===2 || {pass:false,message:'Check the package list'}
-}, {id:'release.packages',file:'release.txt'})
+}, {id:'release.packages',file:'release.txt'})]]
 export const rules = [
   checks.exists('release.txt'), [checks.unchanged('tags.mjs'), checks.onlyChanges(['release.txt','receipt.json'])],
   defineScore('calls', checks.toolCalls(), {unit:'calls', min:0, max:3}),
@@ -112,15 +113,19 @@ export const conditional = [
   checks.hasText({includes:['OK'],ignoreCase:false,...scoped}),
   checks.exits(1, scoped),
   defineScore('minimum', checks.toolCalls(), {when:['explicit'],min:3}),
-  defineScore('maximum', checks.toolCalls(), {when:['explicit'],max:2})
+  defineScore('maximum', checks.toolCalls(), {when:['explicit'],max:2}),
+  checks.readFixture('tags.mjs', {...scoped,expected:false}),
+  checks.readReference('references/guide.md', {...scoped,expected:false})
 ]
 `;
 const parser = `import {skill,scenario,promptFile,agent,score,verify} from 'acp-evals'
 import {rules} from './shared.mjs'
 const targets = ['luna','astra']
-export default skill('./parser/SKILL.md', [
+export default skill('./parser/SKILL.md', {resources:[
+  'references', {path:'scripts/check.js',text:'console.log("bundled")',executable:true}
+]}, [
   scenario([promptFile('./parser/evals/cleanup.md'),'Confirm.'], {
-    id:'cleanup', fixtures:new URL('./data/', import.meta.url), conditions:['discovery','absent'], repeats:2
+    id:'cleanup', timeoutMs:600_000, fixtures:new URL('./data/', import.meta.url), conditions:['discovery','absent'], repeats:2
   }, [agent.each(targets, [rules, score('release.packages'), verify('both')])]),
   scenario('Which dependency?', [agent('luna', {reasoning:'low'}, [])])
 ])
@@ -145,7 +150,7 @@ const good = {
   activity:{observations:[
     {action:'read',path:'references/guide.md',outcome:'succeeded',turn:1,lines:[2]},
     {action:'execute',path:'scripts/check.js',outcome:'succeeded',exitCode:0,turn:1,lines:[3]}
-  ]}
+  ],workspace:{coverage:[{action:'read',path:'tags.mjs',turn:1,complete:true}]}}
 }
 const reference = score('release.packages')
 const results = await Promise.all([
@@ -294,7 +299,20 @@ test('every public export survives a proposed rename, both directions, including
   ]);
   assert.deepEqual(
     included.map(result => result.status),
-    ['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'failed', 'passed', 'passed', 'failed']
+    [
+      'passed',
+      'passed',
+      'passed',
+      'passed',
+      'passed',
+      'passed',
+      'failed',
+      'passed',
+      'passed',
+      'failed',
+      'passed',
+      'failed'
+    ]
   );
   assert.deepEqual(excluded, Array(included.length).fill(null));
   assert.deepEqual(registered, grades[12]);
@@ -302,6 +320,11 @@ test('every public export survives a proposed rename, both directions, including
   assert.equal(full.summary.sessions, 10);
   assert.equal(full.summary.live, 0);
   assert.equal(selected.summary.sessions, 2);
+  assert.equal(selected.trials[0].agent.timeoutMs, 600_000);
+  const checker = selected.trials[0].staged.find(
+    entry => entry.path === '.agents/skills/parser/scripts/check.js'
+  );
+  assert.equal(checker.executable, true);
   assert.equal(selected.summary.verifications, 4);
   assert.equal(selected.focused, false);
   assert.deepEqual(selected.trials[0].agent.settings, { isolated: true, multiAgent: true });

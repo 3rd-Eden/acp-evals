@@ -73,6 +73,7 @@ export function recordedTurns(transcript) {
 
         return {
           id: String(call.id),
+          source: call.source,
           ...(call.title && { title: call.title }),
           kind: call.kind ?? (call.title?.toLowerCase() === 'read' ? 'read' : null),
           status: call.status ?? null,

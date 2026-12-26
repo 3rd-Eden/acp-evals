@@ -12,6 +12,7 @@ import { materialize, snapshot } from './snapshots.mjs';
 import { sessionRoot } from './temp-root.mjs';
 import { readings, recordedTurns } from './transport/transcript.mjs';
 
+export const defaultTimeoutMs = 330_000;
 const launcher = fileURLToPath(new URL('./transport/session.mjs', import.meta.url));
 
 /**
@@ -22,7 +23,7 @@ const launcher = fileURLToPath(new URL('./transport/session.mjs', import.meta.ur
 export async function capture(trial, { signal, root } = {}) {
   signal?.throwIfAborted();
   const { agent, prompts, original } = trial;
-  const { harness, command, model, allowedTools, settings, timeoutMs = 330_000 } = agent;
+  const { harness, command, model, allowedTools, settings, timeoutMs = defaultTimeoutMs } = agent;
   if (!command || !model || !prompts.length) throw new Error('Missing agent command, model or prompts');
 
   let consumption;

@@ -75,6 +75,7 @@ const snapshot = z.strictObject({
 const calls = z.array(
   z.strictObject({
     id: z.string(),
+    source: z.enum(['tool_call', 'fs/read_text_file', 'fs/write_text_file']).optional(),
     title: z.string().optional(),
     kind: z.string().nullable(),
     status: z.string().nullable(),
@@ -88,6 +89,22 @@ const calls = z.array(
   })
 );
 const events = z.array(z.record(z.string(), z.json()));
+const activity = z.strictObject({
+  observations: z.array(
+    z.strictObject({
+      action: z.enum(['read', 'execute']),
+      path: text,
+      turn: count,
+      callId: z.string().nullable(),
+      lines: z.array(count),
+      outcome: z.enum(['started', 'succeeded', 'failed', 'rejected', 'unknown']),
+      exitCode: z.int().nullable()
+    })
+  ),
+  coverage: z.array(
+    z.strictObject({ action: z.literal('read'), path: text, turn: count, complete: z.boolean() })
+  )
+});
 const observation = z.strictObject({
   turns: z
     .array(
@@ -105,22 +122,7 @@ const observation = z.strictObject({
   calls,
   events,
   activation: z.enum(['observed', 'ruled_out', 'unknown', 'not_applicable']),
-  activity: z.strictObject({
-    observations: z.array(
-      z.strictObject({
-        action: z.enum(['read', 'execute']),
-        path: text,
-        turn: count,
-        callId: z.string().nullable(),
-        lines: z.array(count),
-        outcome: z.enum(['started', 'succeeded', 'failed', 'rejected', 'unknown']),
-        exitCode: z.int().nullable()
-      })
-    ),
-    coverage: z.array(
-      z.strictObject({ action: z.literal('read'), path: text, turn: count, complete: z.boolean() })
-    )
-  }),
+  activity: activity.extend({ workspace: activity.optional() }),
   confirmedModel: name.nullable(),
   usage: usageFields.strict(),
   metadata: metadataFields.strict(),
@@ -204,6 +206,18 @@ export function checkRecording(record, allowMissing = false) {
     assertPath(item.path);
   validateSnapshot(original, { allowMissing });
   validateSnapshot(evidence.workspace, { allowMissing });
+  const workspace = evidence.activity.workspace;
+  if (workspace) {
+    const staged = new Set();
+    for (const { kind, path } of original.entries) if (kind === 'file') staged.add(path);
+    for (const field of ['observations', 'coverage']) {
+      for (const item of workspace[field]) {
+        if (!staged.has(item.path) || item.turn > evidence.turns.length) {
+          throw new Error('Workspace activity does not match staged files or turns');
+        }
+      }
+    }
+  }
   if (
     !isDeepStrictEqual(
       prompts,

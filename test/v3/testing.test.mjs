@@ -81,6 +81,8 @@ test('partial fixtures keep unavailable evidence explicit and isolate the contex
       context.changes === null &&
       context.usage.cost.value === null &&
       context.activity.observations.length === 0 &&
+      context.activity.workspace.observations.length === 0 &&
+      Object.isFrozen(context.activity.workspace.coverage) &&
       context.activation === 'unknown' &&
       context.verification.stdout === 'verified' &&
       context.events[0].nested[0] === 'ok'

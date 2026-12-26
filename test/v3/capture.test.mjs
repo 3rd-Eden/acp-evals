@@ -240,6 +240,11 @@ test('only explicit coverage of complete turns can rule out a read', async funct
   ]);
   assert.equal(unobserved.activation, 'unknown');
   assert.equal(covered.activation, 'ruled_out');
+  assert.equal(covered.calls[0].source, 'fs/read_text_file');
+  assert.deepEqual(
+    covered.activity.workspace.observations.map(item => item.path),
+    ['skill/references/rules.md']
+  );
   const read = await readReference('references/rules.md')(unobserved);
   assert.equal(read.pass, true);
   assert.equal(unobserved.events[read.lines[0] - 1].method, 'fs/read_text_file');

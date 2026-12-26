@@ -54,7 +54,14 @@ export function scoreContext(evidence = {}) {
     events,
     reply,
     activation,
-    activity: { observations: activity.observations ?? [], coverage: activity.coverage ?? [] },
+    activity: {
+      observations: activity.observations ?? [],
+      coverage: activity.coverage ?? [],
+      workspace: {
+        observations: activity.workspace?.observations ?? [],
+        coverage: activity.workspace?.coverage ?? []
+      }
+    },
     workspace,
     original,
     changes: evidence.changes === undefined ? changes(original, workspace) : evidence.changes,

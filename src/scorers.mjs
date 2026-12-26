@@ -4,6 +4,7 @@ import { defineScore } from './api.mjs';
 import { assertPath } from './snapshots.mjs';
 
 const selection = z.strictObject({ when: z.array(z.string()).optional() });
+const readOptions = selection.extend({ expected: z.boolean().optional() });
 const textOptions = selection.extend({
   file: z.string().optional(),
   includes: z.array(z.string().regex(/\S/, 'Expected a non-blank term')).optional(),
@@ -145,22 +146,25 @@ export function exits(code, options = {}) {
   );
 }
 
-function activityRule(action, path, options, exitCode) {
+function activityRule(name, path, policy) {
   assertPath(path);
-  const read = action === 'read';
+  const { expected = true, exitCode, ...options } = policy;
+  const read = name !== 'ranScript';
+  const action = read ? 'read' : 'execute';
+  const fixture = name === 'readFixture';
   const suffix = exitCode === undefined ? '' : ` with exit code ${exitCode}`;
-  const label = `${read ? 'read' : 'ran'} ${path}${suffix}`;
-  const id = read
-    ? `readReference:${path}`
-    : `ranScript:${path}${exitCode === undefined ? '' : ':' + exitCode}`;
+  const verb = read ? (expected ? 'read' : 'did not read') : 'ran';
+  const label = `${verb} ${fixture ? 'fixture ' : ''}${path}${suffix}`;
+  const id = `${name}:${path}${expected ? '' : ':false'}${exitCode === undefined ? '' : ':' + exitCode}`;
 
   return defineScore(
     label,
     function checkActivity({ activity, turns }) {
+      const evidence = fixture ? activity.workspace : activity;
       const supportingLines = [];
       let turnCount = Math.max(1, turns.length);
       let uncertain = false;
-      for (const item of activity.observations) {
+      for (const item of evidence.observations) {
         if (item.action !== action || item.path !== path) continue;
         const { outcome, exitCode: observed, lines = [], turn } = item;
         turnCount = Math.max(turnCount, turn);
@@ -171,7 +175,11 @@ function activityRule(action, path, options, exitCode) {
           continue;
         }
         if (read) {
-          if (outcome === 'succeeded') return { pass: true, lines };
+          if (outcome === 'succeeded') {
+            return expected
+              ? { pass: true, lines }
+              : { pass: false, message: `Unexpected read: ${path}`, lines };
+          }
           if (outcome === 'started') uncertain = true;
         } else {
           if (exitCode === undefined || observed === exitCode) return { pass: true, lines };
@@ -180,7 +188,7 @@ function activityRule(action, path, options, exitCode) {
       }
 
       const complete = new Set();
-      for (const item of activity.coverage) {
+      for (const item of evidence.coverage) {
         if (item.action !== action || item.path !== path) continue;
         if (item.complete && Number.isSafeInteger(item.turn) && item.turn > 0) complete.add(item.turn);
         else uncertain = true;
@@ -189,6 +197,8 @@ function activityRule(action, path, options, exitCode) {
       if (uncertain || complete.size !== turnCount) {
         return { status: 'unverified', reason: `Insufficient evidence that the agent ${label}` };
       }
+
+      if (!expected) return { pass: true, lines: supportingLines };
 
       return {
         pass: false,
@@ -200,14 +210,17 @@ function activityRule(action, path, options, exitCode) {
   );
 }
 
-/** Require a completed successful read of this skill-relative resource. */
+/** Require a successful skill-relative read, or complete evidence of no read with expected: false. */
 export function readReference(path, options = {}) {
-  return activityRule('read', path, selection.parse(options));
+  return activityRule('readReference', path, readOptions.parse(options));
+}
+
+/** Require a successful read of a staged workspace path, or rule it out with expected: false. */
+export function readFixture(path, options = {}) {
+  return activityRule('readFixture', path, readOptions.parse(options));
 }
 
 /** Require a confirmed launch of this staged script, optionally with an observed exit code. */
 export function ranScript(path, options = {}) {
-  const { exitCode, ...filter } = selection.extend({ exitCode: z.int().optional() }).parse(options);
-
-  return activityRule('execute', path, filter, exitCode);
+  return activityRule('ranScript', path, selection.extend({ exitCode: z.int().optional() }).parse(options));
 }

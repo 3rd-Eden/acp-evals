@@ -1,6 +1,7 @@
 // An unbilled stdio ACP peer for the package's integration tests.
 // ACP_EVAL_MODE overrides the normal test session.
 import { setTimeout as sleep } from 'node:timers/promises';
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
@@ -89,6 +90,11 @@ const peer = agent({ name: 'acp-evals-fixture' })
       }
       if (scenario.acpRead) {
         await client.request('fs/read_text_file', { sessionId: params.sessionId, path: join(workspace, scenario.acpRead) });
+      }
+      if (scenario.deniedWrite) {
+        await assert.rejects(client.request('fs/write_text_file', {
+          sessionId: params.sessionId, path: join(workspace, scenario.deniedWrite), content: 'saved'
+        }));
       }
       if (scenario.script) {
         const child = spawn(process.execPath, [scenario.script], { cwd: workspace, stdio: 'ignore' });

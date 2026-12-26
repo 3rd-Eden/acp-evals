@@ -1,6 +1,7 @@
 import { win32, posix } from 'node:path';
 import { createAgentRegistry } from 'acpx/agent-registry';
 import { z } from 'zod';
+import { skillResource } from './input-paths.mjs';
 import { assertPath } from './snapshots.mjs';
 
 const text = z.string().regex(/\S/, 'Expected non-blank text');
@@ -128,6 +129,11 @@ export function defineVerifier(name, requestOrMembers, rules) {
   return leaf.parse({ id: name, request: requestOrMembers, rules: rules?.flat(Infinity) });
 }
 
+// Discovery validates the export again in a separate tsx namespace. Keep the original
+// array positions across both passes without adding fields to the public config.
+export const registrationGroups = Symbol.for('acp-evals.registrationGroups');
+const registrations = z.array(z.unknown()).transform(items => items.flat(Infinity));
+
 const configSchema = z.strictObject({
   agents: z
     .record(
@@ -137,8 +143,8 @@ const configSchema = z.strictObject({
     .default({}),
   budget: limits.default({}),
   taskBudget: z.strictObject(capacity).default({}),
-  scores: z.array(definition).default([]),
-  verifiers: z.array(z.union([leaf, group])).default([])
+  scores: registrations.pipe(z.array(definition)).default([]),
+  verifiers: registrations.pipe(z.array(z.union([leaf, group]))).default([])
 });
 
 /** Validate all registrations, including unused groups, and apply per-field budget defaults. */
@@ -174,6 +180,11 @@ export function defineConfig(raw = {}) {
     agent.budget.retries ??= retries;
   }
   for (const key of ['scores', 'verifiers']) {
+    const groups =
+      raw[key]?.[registrationGroups] ??
+      raw[key]?.map(entry => [entry].flat(Infinity).map(item => key + ':' + item.id)) ??
+      [];
+    Object.defineProperty(config[key], registrationGroups, { value: groups });
     const ids = new Set();
     for (const item of config[key]) {
       if (ids.has(item.id)) throw new Error(`Duplicate ID in ${key}: ${item.id}`);
@@ -189,7 +200,7 @@ export function defineConfig(raw = {}) {
 }
 
 /** Expand a trial's rules in declaration order. Shared verifier leaves contribute once. */
-export function resolveRules(rules, config, condition) {
+export function resolveRules(rules, config, condition, registrations = undefined) {
   const scores = new Map(config.scores.map(item => [item.id, item]));
   const verifiers = new Map(config.verifiers.map(item => [item.id, item]));
   const expanded = new Set();
@@ -200,6 +211,7 @@ export function resolveRules(rules, config, condition) {
   function expand(items, verifier) {
     for (const item of items) {
       if (item.kind === 'verifier') {
+        registrations?.add('verifiers:' + item.id);
         if (active.has(item.id)) throw new Error(`Verifier cycle through ${item.id}`);
         if (expanded.has(item.id)) continue;
         const named = verifiers.get(item.id);
@@ -212,6 +224,7 @@ export function resolveRules(rules, config, condition) {
         continue;
       }
 
+      if (item.kind === 'score') registrations?.add('scores:' + item.id);
       const definition = item.kind === 'score' ? scores.get(item.id) : item;
       if (!definition) throw new ReferenceError(`Unknown score "${item.id}" in project config`);
       const { label, policy } = definition;
@@ -260,10 +273,11 @@ const fixtureMap = z
 
     return true;
   }, 'Overlapping fixture destinations');
-const scenarioOptions = z.strictObject({
+export const scenarioOptions = z.strictObject({
   id: id.optional(),
   conditions: conditions.optional(),
   fixtures: z.union([source, fixtureMap]).optional(),
+  timeoutMs: timeout.optional(),
   repeats: z.int().positive().optional()
 });
 
@@ -294,7 +308,7 @@ agent.each = (names, rules) =>
 /** Mark a target for focused execution. */
 agent.only = (...args) => ({ ...agent(...args), only: true });
 
-/** Declare one request or a list of turns in the same session, optionally with fixtures and repeats. */
+/** Declare one request or a list of turns in the same session, optionally with fixtures, repeats and a session timeout in milliseconds. */
 export function scenario(input, options, agents) {
   if (agents === undefined) {
     agents = options;
@@ -344,9 +358,42 @@ function suite(kind, file, scenarios) {
   return { kind, path: source.parse(file), scenarios: items };
 }
 
-/** Collect a skill suite without staging inputs or running scorers. */
-export function skill(file, scenarios) {
-  return suite('skill', file, scenarios);
+const resource = path.refine(
+  value =>
+    !/[*?[\]{}]/.test(value) &&
+    value
+      .split('/')
+      .every(name => !name.startsWith('.') && name.toLowerCase() !== 'skill.md' && skillResource(name)),
+  'Expected a public skill-relative resource path without wildcards'
+);
+const resources = z
+  .array(z.union([resource, literal.extend({ path: resource })]))
+  .refine(function disjointResources(items) {
+    const paths = new Map();
+    for (const item of items) {
+      const generated = typeof item !== 'string';
+      const path = (generated ? item.path : item).normalize().toLowerCase();
+      if (paths.has(path)) return false;
+      paths.set(path, generated);
+    }
+    for (const [path, generated] of paths) {
+      for (let dir = posix.dirname(path); dir !== '.'; dir = posix.dirname(dir)) {
+        if (paths.has(dir) && (generated || paths.get(dir))) return false;
+      }
+    }
+
+    return true;
+  }, 'Duplicate skill resource or overlapping generated file');
+export const skillOptions = z.strictObject({ resources: resources.optional() });
+
+/**
+ * Collect a skill suite. Select public paths or supply generated files as { path, text, executable? }.
+ * Use [] for SKILL.md alone.
+ */
+export function skill(file, options, scenarios) {
+  if (scenarios === undefined) return suite('skill', file, options);
+
+  return { ...suite('skill', file, scenarios), ...skillOptions.parse(options) };
 }
 
 /** Collect an instruction suite supporting present and absent conditions. */

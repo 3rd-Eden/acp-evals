@@ -259,6 +259,10 @@ describe('private recordings', { concurrency: true }, function cases() {
     });
     const preview = await describeBundle(bundle);
     assert.match(preview.warnings.join(' '), /copies may remain/i);
+    assert.deepEqual(
+      preview.recordings[0].activity.workspace.observations.map(item => [item.action, item.path]),
+      [['read', 'original.txt']]
+    );
     const call = preview.recordings[0].calls.at(-1);
     assert.deepEqual(call.input.argv, ['read', 'original.txt']);
     assert.equal(call.output.value, 'before');
@@ -284,6 +288,13 @@ describe('private recordings', { concurrency: true }, function cases() {
       JSON.stringify({ ...unmarked, integrity: hash('sha256', JSON.stringify(unmarked)) })
     );
     await assert.rejects(readBundle(path), /omissions/);
+
+    const { integrity: outer, ...changed } = await makeBundle(root, [record]);
+    const { integrity: inner, ...capture } = changed.recordings[0];
+    capture.evidence.activity.workspace.coverage[0].path = 'not-staged.txt';
+    changed.recordings[0] = { ...capture, integrity: hash('sha256', JSON.stringify(capture)) };
+    await writeFile(path, JSON.stringify({ ...changed, integrity: hash('sha256', JSON.stringify(changed)) }));
+    await assert.rejects(readBundle(path), /staged files/);
 
     const files = await readdir(root);
     for (const file of files) {

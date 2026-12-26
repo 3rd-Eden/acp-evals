@@ -8,11 +8,8 @@ import { isPathInside } from '@openclaw/fs-safe/path';
 import { register } from 'tsx/esm/api';
 import { register as registerCommonJS } from 'tsx/cjs/api';
 import { z } from 'zod';
+import { configPattern, ignored, suitePattern } from './input-paths.mjs';
 import * as definitions from './definitions.mjs';
-
-export const suitePattern = /\.acp-evals\.(?:mjs|js|ts)$/;
-export const configPattern = /^acp-evals\.config\.(?:mjs|js|ts)$/;
-export const ignored = new Set(['.git', 'node_modules', '.acp-evals', '.cache', '.aws', '.ssh']);
 
 /** URLs retain the defining module's base. Other paths belong to the declaring suite or config. */
 export function sourcePath(dir, source) {
@@ -115,7 +112,20 @@ export async function discover(directory, { configOnly = false, root = '.acp-eva
         if (!['skill', 'instructions'].includes(suite?.kind) || !suite.scenarios?.length) {
           throw new Error(`Expected default export of skill() or instructions() in ${path}`);
         }
-        suites.push({ path, suite, ids, fixtures: new Map() });
+        // Validate the final exported values even if a helper edited a declaration after construction.
+        const scenarios = suite.scenarios.map(item => ({
+          ...item,
+          options: definitions.scenarioOptions.parse(item.options)
+        }));
+        const options =
+          suite.kind === 'skill' ? definitions.skillOptions.parse({ resources: suite.resources }) : {};
+        suites.push({
+          path,
+          suite: { ...suite, ...options, scenarios },
+          ids,
+          fixtures: new Map(),
+          fixtureInputs: new Set()
+        });
       }
     }
 

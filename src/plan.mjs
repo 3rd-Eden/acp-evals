@@ -59,7 +59,7 @@ export async function plan({
       hidden.add(canonical);
     }
   }
-  for (const { path, suite, fixtures: inputsByScenario } of suites) {
+  for (const { path, suite, fixtures: inputsByScenario, fixtureInputs } of suites) {
     const dir = dirname(join(project.cwd, path));
     for (const { options, prompt } of suite.scenarios) {
       const { fixtures } = options;
@@ -68,7 +68,8 @@ export async function plan({
       for (const [target, value] of Object.entries(mapped ?? {})) {
         if (typeof value === 'string' || value instanceof URL) {
           const source = sourcePath(dir, value);
-          privateInputs.add(source);
+          // A reference used as a fixture in an unrelated suite is still public here.
+          if (suite.kind === 'skill') fixtureInputs.add(source);
           sources.push({ target, source });
         } else sources.push({ target, literal: value });
       }
@@ -81,13 +82,24 @@ export async function plan({
 
   let focus = 0;
   const staged = new Map();
-  for (const { path, suite, ids, fixtures } of suites) {
+  for (const { path, suite, ids, fixtures, fixtureInputs } of suites) {
     const dir = dirname(join(project.cwd, path));
     const source = sourcePath(dir, suite.path);
     const skill = suite.kind === 'skill';
     const target = skill ? `.agents/skills/${basename(dirname(source))}` : undefined;
-    const candidateKey = suite.kind + ':' + source;
-    if (!staged.has(candidateKey)) staged.set(candidateKey, await stage(source, suite.kind, policy));
+    const resources = skill ? suite.resources : undefined;
+    const candidateKey = JSON.stringify([suite.kind, source, resources, ...fixtureInputs]);
+    if (!staged.has(candidateKey)) {
+      staged.set(candidateKey, await stage(source, suite.kind, { ...policy, resources, fixtureInputs }));
+    }
+    const generatedResources = new Set();
+    const resourcePaths = resources?.map(function resourcePath(item) {
+      if (typeof item === 'string') return item;
+      generatedResources.add(local(join(dirname(source), item.path)));
+
+      return item.path;
+    });
+    const excludedResources = [...fixtureInputs].map(local);
     const { tree: candidate } = staged.get(candidateKey);
     const instructionRevision = fingerprint(candidate.entries);
 
@@ -139,6 +151,7 @@ export async function plan({
             optional: false,
             budget: config.budget,
             ...fields,
+            ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }),
             settings: {
               ...(reasoning && { reasoning }),
               ...(isolated !== undefined && { isolated }),
@@ -173,9 +186,10 @@ export async function plan({
           } = resolved;
           let blocked;
           let rules = [];
+          const registrations = changed ? new Set() : undefined;
           if (!configPath) blocked = `Configure agent "${name}" in acp-evals.config.mjs`;
           try {
-            rules = resolveRules(declared, config, mode);
+            rules = resolveRules(declared, config, mode, registrations);
           } catch (error) {
             if (configPath || !(error instanceof ReferenceError)) throw error;
             blocked += `. ${error.message}`;
@@ -221,8 +235,12 @@ export async function plan({
               ...(blocked && { blocked })
             };
             inputs.set(trial, {
+              registrations,
               priority,
               source: local(source),
+              resources: resourcePaths,
+              generatedResources: skillRoot ? generatedResources : new Set(),
+              excludedResources,
               fixtures: sources,
               promptFiles
             });

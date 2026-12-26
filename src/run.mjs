@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { createAgentRegistry } from 'acpx/agent-registry';
 import pLimit from 'p-limit';
 import { BudgetDenied, inspectBudget, runBudgeted } from './budget.mjs';
-import { capture } from './capture.mjs';
+import { capture, defaultTimeoutMs } from './capture.mjs';
 import { plan } from './plan.mjs';
 import { grade, scoreContext } from './scores.mjs';
 import {
@@ -127,6 +127,7 @@ export async function run(options = {}) {
         model: agent.model,
         harness: agent.harness,
         settings: agent.settings,
+        timeoutMs: agent.timeoutMs ?? defaultTimeoutMs,
         optional: agent.optional
       },
       staged: trial.original.entries,

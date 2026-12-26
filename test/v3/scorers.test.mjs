@@ -6,6 +6,7 @@ import {
   exists,
   onlyChanges,
   ranScript,
+  readFixture,
   readReference,
   skillUsed,
   unchanged
@@ -92,6 +93,43 @@ test('reads require matching skill paths, observed success or complete coverage 
     ['unverified', 'failed', 'failed', 'unverified', 'passed']
   );
   assert.deepEqual(results[4].lines, [3, 5]);
+});
+
+test('fixture and skill read rules use separate evidence, even for the same path', async function fixtureReads() {
+  const path = 'references/release.md';
+  const observed = { action: 'read', path, outcome: 'succeeded', lines: [3, 5], turn: 1 };
+  const coverage = [1, 2].map(turn => ({ action: 'read', path, turn, complete: true }));
+  const read = { observations: [observed] };
+  const denied = { observations: [{ ...observed, outcome: 'rejected' }], coverage };
+  const rules = [
+    readFixture(path),
+    readFixture(path, { expected: false }),
+    readReference(path),
+    readReference(path, { expected: false })
+  ];
+  assert.equal(rules[2].id, 'readReference:' + path);
+  assert.equal(new Set(rules.map(rule => rule.id)).size, 4);
+  const unknown = Array(4).fill('unverified');
+  for (const [activity, expected] of [
+    [{ ...read, workspace: denied }, ['failed', 'passed', 'passed', 'failed']],
+    [{ ...denied, workspace: read }, ['passed', 'failed', 'failed', 'passed']],
+    [{ ...denied }, ['unverified', 'unverified', 'failed', 'passed']],
+    [{ workspace: { coverage: [coverage[0], { ...coverage[1], path: 'release.md' }] } }, unknown],
+    [{ workspace: { observations: [{ ...observed, outcome: 'unknown' }], coverage } }, unknown],
+    [{ workspace: { coverage: [coverage[0], { ...coverage[1], complete: false }] } }, unknown]
+  ]) {
+    const results = await Promise.all(rules.map(rule => evaluate(rule, { activity, turns: [{}, {}] })));
+    assert.deepEqual(
+      results.map(item => item.status),
+      expected
+    );
+    for (const result of results) if (result.status === 'failed') assert.deepEqual(result.lines, [3, 5]);
+  }
+  const scoped = readFixture(path, { expected: false, when: ['absent'] });
+  assert.equal(await evaluate(scoped, { condition: 'present' }), undefined);
+  assert.equal((await evaluate(scoped, { condition: 'absent' })).status, 'unverified');
+  assert.throws(() => readFixture('../notes.txt'), /path/);
+  assert.throws(() => readReference(path, { expected: 'false' }), /boolean/);
 });
 
 test('confirmed launch, observed script exit and verifier exit are separate facts', async function scriptEvidence() {

@@ -46,8 +46,8 @@ Import these synchronous declarations from `'acp-evals'`. Use nested arrays for 
 | Call | Meaning |
 | --- | --- |
 | `instructions(path, scenarios)` | Stage one file by basename at the trial root. Default `present`. Add `absent` for a control. |
-| `skill(path, scenarios)` | Point to `SKILL.md`. Default `discovery` installs the skill under `.agents/skills/<directory>/`. `explicit` also prefixes the first prompt with the skill path. `absent` omits the skill. |
-| `scenario(prompt, options?, agents)` | Supply text, `promptFile(path)` or an ordered list of either for one conversation. Options are `id`, `fixtures`, `conditions` and `repeats`. Defaults are a hash of the prompts, no fixtures, the suite default condition and one sample. |
+| `skill(path, options?, scenarios)` | Point to `SKILL.md`. Optionally limit [resources](#inputs). Default `discovery` installs the skill under `.agents/skills/<directory>/`. `explicit` also prefixes the first prompt with the skill path. `absent` omits the skill. |
+| `scenario(prompt, options?, agents)` | Supply text, `promptFile(path)` or an ordered list of either for one conversation. Options are `id`, `fixtures`, `conditions`, `repeats` and `timeoutMs`. Defaults are a hash of the prompts, no fixtures, the suite default condition, one sample and the agent’s session timeout. |
 | `agent(id, options?, rules)` | Select a config alias. The only scenario override is `{ reasoning: 'high' }` or another adapter-supported value. Same alias and effective reasoning share a trial. Distinct settings require separate trials. |
 | `agent.each(ids, rules)` | Apply the same rules to each alias. An empty rule list leaves the trial ungraded. |
 | `score(id)` and `verify(id)` | Select a registered score or verifier. A named score definition also works directly. |
@@ -70,6 +70,29 @@ fixtures: {
 ```
 
 A string in the map names a source. Use `{ text }` for literal content, including an explicit file under `evals/`. Keep private tests and answers outside fixtures. The implicit skill copy excludes evals, checks, nested skills and instructions, registered hidden inputs and common private files. It includes ordinary references and scripts. Check the actual manifest with `--plan` before recording. Collisions, unsafe links and reserved paths can prevent staging. File filters cannot detect arbitrary secrets.
+
+Use `resources` to install only selected public files and directory trees beside `SKILL.md`. For example, a parser suite can include its references and one tool, and give the repair task ten minutes on the same agent.
+
+```js
+import { agent, scenario, skill } from 'acp-evals';
+import { hasText } from 'acp-evals/scorers';
+
+export default skill('../SKILL.md', { resources: ['references', 'scripts/tool.mjs'] }, [
+  scenario('Explain how repeated tags work.', [agent('editor', [hasText()])]),
+  scenario('Repair the parser so repeated tags survive.', {
+    fixtures: './parser',
+    timeoutMs: 600_000
+  }, [agent('editor', [hasText({ file: 'parser.mjs', includes: ['tags'] })])])
+]);
+```
+
+Paths are literal, relative to the skill directory. Missing string paths are optional and contribute nothing. Use `[]` for `SKILL.md` alone. Omit `resources` for the implicit copy. Wildcards, dot-prefixed names and private paths cannot be selected. Exclusions still apply inside selected trees. Fixture sources are private to the suite using them. Another suite can still install the same public reference. Prompt files and hidden verifier inputs remain private across suites.
+
+To ship a bundled checker, include `{ path: 'scripts/check.mjs', text: bundledChecker }` alongside string paths. The runner adds the UTF-8 text to the skill snapshot in `discovery` and `explicit`. It creates missing parent directories in the snapshot. If a regular file already exists at that path, the runner checks its metadata and leaves its contents untouched. Set `executable: true` to make the file executable. Changing the text or executable flag changes the installed trial keys. An `absent` control keeps its original fixtures and key.
+
+Use a distinct public path for each file. Select sibling scripts individually. Selecting `scripts` as a tree would overlap the generated checker. Generated files cannot replace `SKILL.md`, directories, links, private inputs or files in nested skills.
+
+A scenario’s `timeoutMs` overrides each selected agent’s limit for the whole conversation, including follow-ups. Use an integer from 1 to 2147483647 milliseconds. This keeps the same alias, settings and shared budget. Check `trials[].agent.timeoutMs` in the JSON plan.
 
 ## Agent settings
 
@@ -151,7 +174,17 @@ Both plans read `parser/changed.txt` and select 12 trials. The example’s sessi
 
 Selection follows entry modules, imports, config, prompts, fixtures, applicable instructions, listed skills, resources, scores and hidden verifier files. It uses current and historical paths when available. It reads old source as data. A skill link adds a selection dependency. It grants no staging or execution permission.
 
+A listed skill name matches a public skill’s directory or frontmatter name. Copies under `evals/`, `tests/`, `fixtures/` or another skill stay out of name lookup, as do prompt files and hidden verifier inputs. Explicit links to those copies still count as dependencies. If two public skills share a name, the planner keeps both and reports the ambiguity.
+
+For shared scores and verifiers, list imports directly in the config. For example, `defineConfig({ agents, scores: [marketing, routing], verifiers: [checks] })` accepts individual definitions and nested arrays in declaration order. IDs must be unique across each flattened list.
+
+With this form, an edit to the marketing module or its data selects the trials that use its scores, including references inside verifier groups. A module also used in agent settings stays shared. Spreads, computed registrations and historical configs with a different layout can widen selection to the whole project.
+
 Selection also follows project data files read by suites, scores and their imported helpers with `readFile` or `readFileSync` from Node’s `fs` or `fs/promises`. For example, `readFileSync(new URL('./threshold.json', import.meta.url))` tracks the file beside that module. A string path resolves from the process working directory, even with `--cwd`. A hidden verifier reads its staged workspace. Snapshot helpers such as `readText` and `readJson` read recorded evidence and add no project dependencies. If a reader uses a computed path that the planner cannot resolve, it keeps that module’s consumers and explains why in `diagnostics`.
+
+For a hidden check that imports `./subscription.mjs`, declare the expected output with `hasText({ file: 'subscription.mjs' })` or a custom score's `file` option. With `base: 'final'`, `--changed` recognizes files named by scores active for that trial. Both bases recognize staged files and the verifier's own overlay destinations (`to`). Imports and module-relative URLs resolve from the workspace root. String reads use the verifier's `cwd`. Unknown and private paths keep the trial in the selection.
+
+A declaration does not stage a file or prove it exists. Missing outputs still fail file requirements. Editing the hidden check selects its consumers and can require new verification while reusing the agent recording.
 
 Inspect `changes`, `trials[].reasons`, `diagnostics` and `excluded` in JSON. Dynamic imports, ambiguous links or missing history can widen the selection. Uncertain external skill availability can prevent reuse. A precise alias edit can select only that target. Shared config changes can select all. Run without filters or `--changed` for full coverage.
 
@@ -192,7 +225,8 @@ Import from `'acp-evals/scorers'`. Each requirement accepts an options object wi
 | `unchanged(path)` | One original entry is intact. Check a directory's contents separately. A missing original entry leaves this unverified. |
 | `onlyChanges(paths)` | Every net change is on the exact list. `[]` permits none. A listed file can still be deleted. |
 | `skillUsed(boolean)` | Require observed activation or confirmed bypass. |
-| `readReference(path)` | Require a successful read of a staged skill resource. |
+| `readReference(path, { expected })` | Check a skill-relative read. Default true. Use `expected: false` to require a confirmed bypass. |
+| `readFixture(path, { expected })` | Check a workspace-relative read of any staged file, including `AGENTS.md`. Same default and coverage rules as `readReference`. |
 | `ranScript(path, { exitCode })` | Require a confirmed launch. Omit `exitCode` if success is a separate question. |
 | `exits(code)` | Require this exit code from a verifier, including a deliberate nonzero exit. |
 | `toolCalls()` | Measure recorded calls. Wrap this metric in `defineScore` with bounds or `reportOnly`. |
@@ -207,8 +241,8 @@ The evaluator supplies read-only evidence. Use the same context for local and bu
 | `agent` | `id`, `harness`, requested `model`, `confirmedModel` and effective `settings`. |
 | `recording` | `id`, `repeat`, `attempt` and `metadata`. A retry or fresh attempt keeps the repeat number. |
 | `turns`, `reply` | Each turn has its effective `prompt`, all assistant `text`, final `reply`, `stopReason`, `calls` and `events`. The top-level reply is the last final answer. Null means the boundary is unknown. |
-| `calls`, `events` | Calls across turns and the recorded ACP events. Each call includes `id`, `kind`, `status`, `paths`, `input`, `output` and `lines`. Optional fields include `title` and `terminal` with `output`, `exitCode` and sometimes `cwd`. |
-| `activation`, `activity` | Skill status, observations and coverage. |
+| `calls`, `events` | Calls across turns and the recorded ACP events. Each call includes `id`, `kind`, `status`, `paths`, `input`, `output` and `lines`. Optional fields include `source` (`tool_call`, `fs/read_text_file` or `fs/write_text_file`), `title` and `terminal` with `output`, `exitCode` and sometimes `cwd`. |
+| `activation`, `activity` | Skill status, observations and coverage. `activity.workspace` covers all staged files. |
 | `original`, `workspace`, `changes` | Staged and final snapshots and their net difference. Each can be null. `file` is available only on request. |
 | `verification` | `{ code, stdout, stderr }` for a verifier's rules. Otherwise null. |
 | `usage` | `toolCalls`, `durationMs`, `inputTokens`, `outputTokens`, `peakContextTokens` and `cost`. Each has `value`, `unit` and `source`. Null means unknown. Preserve measured zeroes. |
@@ -228,7 +262,9 @@ A diagnostic has `message` and a `status` of `missing`, `wrong-type`, `unavailab
 
 `activity.observations` includes `action` (`read` or `execute`), skill-relative `path`, one-based `turn`, `callId`, `lines`, `outcome` and `exitCode` when known. `activity.coverage` records completeness by action, path and turn. The runner recognizes direct reads and some terminal output attributable to the staged file. It requires a structured launch for a script. An outer shell's successful exit does not prove a nested script ran.
 
-A positive match can establish an action. A mismatch fails only with adequate coverage. Missing or ambiguous evidence can leave a requirement unverified. A filename mention, denied read or verifier launch cannot establish agent activity. For order-sensitive checks inspect the events. Rule order says nothing about action order.
+`activity.workspace.observations` and `activity.workspace.coverage` use the same fields with paths relative to the workspace root. They include fixture files in `absent` controls. Older recordings without this evidence supply empty arrays. A complete, attributable printout can establish a read even if a later command fails. A filename mention, partial printout, denied read or verifier launch cannot.
+
+A successful read passes the default requirement and fails `expected: false`. Ruling a read out requires `complete: true` for that path on every turn. Otherwise both checks stay unverified. For order-sensitive checks inspect the events. Rule order says nothing about action order.
 
 ### Test a rule
 
