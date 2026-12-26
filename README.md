@@ -169,6 +169,6 @@ For offline replay, omit `--plan` and `--live`. A failed answer stays available 
 - [CLI and exit codes](docs/reference.md#cli) · [Built-in checks](docs/reference.md#built-in-scores) · [Score context](docs/reference.md#score-context) · [Run a verifier](docs/reference.md#verifiers)
 - [Turn a failure into a regression test](docs/error-analysis.md) · [What the recordings show](docs/verification/README.md)
 
-By [Arnout Kazemier](https://github.com/3rd-Eden). [Report an issue](https://github.com/3rd-Eden/acp-evals/issues) or [contribute](https://github.com/3rd-Eden/acp-evals/blob/main/CONTRIBUTING.md). The package declares `UNLICENSED`.
+By [Arnout Kazemier](https://github.com/3rd-Eden). [Report an issue](https://github.com/3rd-Eden/acp-evals/issues) or [contribute](https://github.com/3rd-Eden/acp-evals/blob/main/CONTRIBUTING.md). [MIT License](https://github.com/3rd-Eden/acp-evals/blob/main/LICENSE).
 
 🧶 Built with [Visionairy](https://github.com/3rd-Eden/visionairy)
