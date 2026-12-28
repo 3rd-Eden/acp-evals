@@ -1,5 +1,7 @@
 # acp-evals v3 reference
 
+See the [JavaScript API](api.md) for signatures, parameters, return values and examples for each public function and method.
+
 Use Node.js 22.13 or later. Try the passing recording first. The second replay adds the broken WebVTT file and exits 1.
 
 ```sh

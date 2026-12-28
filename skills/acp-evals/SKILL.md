@@ -8,6 +8,12 @@ when_to_use: >-
 
 Start offline. Review project code first. Even a plan imports the config and suites. Replay runs local scores. For ordinary edits to the work under test, edit it directly.
 
+## Choose a guide
+
+- Use the [authoring guide](https://github.com/3rd-Eden/acp-evals/blob/main/docs/authoring.md) to write a suite, compare conditions or test a correction across turns.
+- Check the [JavaScript API reference](https://github.com/3rd-Eden/acp-evals/blob/main/docs/api.md) for a function's signature, parameters, return value and a runnable example.
+- Consult the [runner reference](https://github.com/3rd-Eden/acp-evals/blob/main/docs/reference.md) to configure agents and budgets, choose CLI flags, replay recordings or interpret exit codes.
+
 ## Try a recording
 
 Use Node.js 22.13+ and the project’s v3 install (`npm install -D acp-evals` for a new project). Run `npx acp-evals demo --condition discovery` for a 5/5 pass. Run `npx acp-evals demo --matrix` to include the absent control. Expect 4/5 and exit 1 because its WebVTT timestamps use commas. Both recordings are scripted.

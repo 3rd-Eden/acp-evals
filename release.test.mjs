@@ -28,6 +28,9 @@ test('the packed CLI runs concurrent trials and replays them from a path with sp
   const names = archive.files.map(file => file.path);
   assert.equal(archive.filename, `acp-evals-${pkg.version}.tgz`);
   for (const file of [
+    'docs/api.md',
+    'docs/authoring.md',
+    'docs/reference.md',
     'skills/acp-evals/SKILL.md',
     'codex/adapter-env.cjs',
     'codex/app-server.mjs',

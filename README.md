@@ -165,6 +165,7 @@ For offline replay, omit `--plan` and `--live`. A failed answer stays available 
 
 ## Reference and help
 
+- [JavaScript API reference](docs/api.md) · [Test a score offline](docs/api.md#evaluate)
 - [Write a skill evaluation](docs/authoring.md#test-a-skill) · [Test a correction](docs/authoring.md#test-a-correction) · [Migrate existing checks](docs/authoring.md#migrate-existing-checks)
 - [CLI and exit codes](docs/reference.md#cli) · [Built-in checks](docs/reference.md#built-in-scores) · [Score context](docs/reference.md#score-context) · [Run a verifier](docs/reference.md#verifiers)
 - [Turn a failure into a regression test](docs/error-analysis.md) · [What the recordings show](docs/verification/README.md)

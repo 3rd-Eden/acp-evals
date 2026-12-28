@@ -22,6 +22,17 @@
     "includes": ["demo", "discovery"]
   },
   {
+    "id": "find-guides",
+    "prompt": "I'm new to acp-evals. Which packaged docs should I use to write my first suite, look up what evaluate returns and check the replay flags?",
+    "activate": true,
+    "expect": "Link to the authoring guide for the suite, the JavaScript API reference for evaluate and the runner reference for replay flags. Use absolute GitHub URLs that work outside the repository. No session is needed.",
+    "includes": [
+      "https://github.com/3rd-Eden/acp-evals/blob/main/docs/authoring.md",
+      "https://github.com/3rd-Eden/acp-evals/blob/main/docs/api.md",
+      "https://github.com/3rd-Eden/acp-evals/blob/main/docs/reference.md"
+    ]
+  },
+  {
     "id": "first-suite",
     "prompt": "Show me how to test whether our AGENTS.md changes the shipping label my ACP agent writes for order B7. Give me the suite and the command to preview it.",
     "activate": true,
